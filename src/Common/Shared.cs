@@ -21,6 +21,9 @@ namespace OctaBass
         const int OMagic = 0, OVersion = 4;
         const int OLpF = 8, OLpS = 12, OHpF = 16, OHpS = 20, OGain = 24, OBassOn = 28;
         const int OVHpF = 32, OVHpS = 36, OMaster = 40, OBypass = 44, OEq = 48; // 32 floats -> 176
+        // v2: generador
+        const int OMode = 176, OFine = 180, OGrain = 184, OAlign = 188, ODetect = 192, OStab = 196,
+                  OAttack = 200, ORelease = 204, OLayout = 208, LayoutV2 = 2;
         const int OInPeak = 256, OOutPeak = 260, OBeat = 264, ORate = 268, OChannels = 272;
 
         public static readonly string Dir =
@@ -112,6 +115,19 @@ namespace OctaBass
             P.VoiceHpFreq = F(OVHpF); P.VoiceHpSlope = F(OVHpS);
             P.MasterDb = F(OMaster); P.Bypass = *(int*)(p + OBypass) != 0;
             for (int i = 0; i < 32; i++) P.Eq[i] = F(OEq + 4 * i);
+            if (*(int*)(p + OLayout) == LayoutV2)
+            {
+                P.Mode = *(int*)(p + OMode); P.FineSemis = F(OFine); P.GrainMs = F(OGrain);
+                P.Align = *(int*)(p + OAlign) != 0; P.DetectHz = F(ODetect); P.Stabilizer = F(OStab);
+                P.AttackMs = F(OAttack); P.ReleaseMs = F(ORelease);
+            }
+            else
+            {
+                // Estado de la versión 1: valores por defecto del generador
+                var d = new DspParams();
+                P.Mode = d.Mode; P.FineSemis = d.FineSemis; P.GrainMs = d.GrainMs; P.Align = d.Align;
+                P.DetectHz = d.DetectHz; P.Stabilizer = d.Stabilizer; P.AttackMs = d.AttackMs; P.ReleaseMs = d.ReleaseMs;
+            }
         }
 
         /// <summary>Escribe P en el bloque compartido y avisa al plugin (incrementa la versión).</summary>
@@ -123,6 +139,10 @@ namespace OctaBass
             F(OVHpF, P.VoiceHpFreq); F(OVHpS, P.VoiceHpSlope);
             F(OMaster, P.MasterDb); *(int*)(p + OBypass) = P.Bypass ? 1 : 0;
             for (int i = 0; i < 32; i++) F(OEq + 4 * i, P.Eq[i]);
+            *(int*)(p + OMode) = P.Mode; F(OFine, P.FineSemis); F(OGrain, P.GrainMs);
+            *(int*)(p + OAlign) = P.Align ? 1 : 0; F(ODetect, P.DetectHz); F(OStab, P.Stabilizer);
+            F(OAttack, P.AttackMs); F(ORelease, P.ReleaseMs);
+            *(int*)(p + OLayout) = LayoutV2;
             Interlocked.Increment(ref *(int*)(p + OVersion));
         }
 

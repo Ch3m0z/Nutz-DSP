@@ -145,6 +145,7 @@ namespace OctaBass
         {
             var g = e.Graphics;
             Theme.Prepare(g);
+            Color acc = Enabled ? Accent : Color.FromArgb(70, 78, 72);
             float titleH = Height * 0.14f, valueH = Height * 0.17f;
             float d = Math.Min(Width * 0.86f, Height - titleH - valueH);
             var ring = new RectangleF((Width - d) / 2, titleH + 2, d, d);
@@ -169,7 +170,7 @@ namespace OctaBass
             using (var p = new Pen(Theme.Track, rw) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawArc(p, arcR, 135, 270);
             float t0 = (Min < 0 && Max > 0) ? -Min / (Max - Min) : 0;
             float sweep = 270 * Math.Abs(t - t0);
-            if (sweep > 0.5f) Theme.GlowArc(g, Accent, arcR, 135 + 270 * Math.Min(t, t0), sweep, rw);
+            if (sweep > 0.5f) Theme.GlowArc(g, acc, arcR, 135 + 270 * Math.Min(t, t0), sweep, rw);
 
             // Cuerpo de cristal
             var body = RectangleF.Inflate(ring, -rw * 2.6f, -rw * 2.6f);
@@ -187,8 +188,8 @@ namespace OctaBass
                 using (var pg = new PathGradientBrush(path))
                 {
                     pg.CenterPoint = new PointF(body.X + body.Width * 0.5f, body.Bottom - body.Height * 0.12f);
-                    pg.CenterColor = Theme.A(Accent, hover ? 120 : 80);
-                    pg.SurroundColors = new[] { Color.FromArgb(0, Accent) };
+                    pg.CenterColor = Theme.A(acc, hover ? 120 : 80);
+                    pg.SurroundColors = new[] { Color.FromArgb(0, acc) };
                     g.FillPath(pg, path);
                 }
             }
@@ -207,17 +208,185 @@ namespace OctaBass
             float pr = body.Width / 2 * 0.72f, dot = Math.Max(3, d * 0.07f);
             float px = cx + (float)Math.Cos(ang) * pr, py = cy + (float)Math.Sin(ang) * pr;
             for (int i = 3; i >= 1; i--)
-                using (var b = new SolidBrush(Theme.A(Accent, 40)))
+                using (var b = new SolidBrush(Theme.A(acc, 40)))
                     g.FillEllipse(b, px - dot / 2 - i * dot * 0.4f, py - dot / 2 - i * dot * 0.4f, dot + i * dot * 0.8f, dot + i * dot * 0.8f);
             using (var b = new SolidBrush(Color.FromArgb(240, 255, 255, 255))) g.FillEllipse(b, px - dot / 2, py - dot / 2, dot, dot);
 
-            using (var b = new SolidBrush(Accent))
+            using (var b = new SolidBrush(acc))
                 g.DrawString(Format(value), Theme.Font(Math.Max(11, Height * 0.11f), true), b,
                              new RectangleF(-10, Height - valueH, Width + 20, valueH), Theme.Center);
         }
     }
 
     /// <summary>Deslizador vertical de banda del ecualizador.</summary>
+    /// <summary>Deslizador horizontal de ajuste fino (arrastrar, Shift = más fino, rueda, doble clic = por defecto).</summary>
+    public class HSlider : NeonControl
+    {
+        public string Title = "";
+        public float Min = -1, Max = 1, Step = 0.01f, Default, WheelStep = 0.05f;
+        public Color Accent = Theme.Green;
+        public Func<float, string> Format = v => v.ToString("0.00");
+        public event EventHandler ValueChanged;
+        float value, dragValue;
+        bool dragging, hover;
+        int lastX;
+
+        public HSlider() { Cursor = Cursors.SizeWE; Size = new Size(300, 56); }
+
+        public float Value { get { return value; } set { SetValue(value); } }
+
+        void SetValue(float v)
+        {
+            v = Math.Max(Min, Math.Min(Max, v));
+            if (Step > 0) v = Min + (float)Math.Round((v - Min) / Step) * Step;
+            if (Math.Abs(v - value) < 1e-6f) return;
+            value = v;
+            Invalidate();
+            var h = ValueChanged;
+            if (h != null) h(this, EventArgs.Empty);
+        }
+
+        RectangleF Track { get { return new RectangleF(12, Height * 0.55f, Width - 24, Math.Max(4, Height * 0.09f)); } }
+
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hover = true; Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = false; Invalidate(); }
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left) return;
+            dragging = true; Capture = true; lastX = e.X; Focus();
+            // clic fuera del tirador: saltar a esa posición
+            var tr = Track;
+            float tx = tr.X + (value - Min) / (Max - Min) * tr.Width;
+            if (Math.Abs(e.X - tx) > 10) SetValue(Min + (e.X - tr.X) / tr.Width * (Max - Min));
+            dragValue = value;
+        }
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (!dragging) return;
+            int dx = e.X - lastX; lastX = e.X;
+            float per = (Max - Min) / Track.Width * ((ModifierKeys & Keys.Shift) != 0 ? 0.15f : 1f);
+            dragValue = Math.Max(Min, Math.Min(Max, dragValue + dx * per));
+            SetValue(dragValue);
+        }
+        protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); dragging = false; Capture = false; }
+        protected override void OnMouseWheel(MouseEventArgs e) { base.OnMouseWheel(e); SetValue(value + Math.Sign(e.Delta) * WheelStep); }
+        protected override void OnDoubleClick(EventArgs e) { base.OnDoubleClick(e); SetValue(Default); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            Theme.Prepare(g);
+            Color acc = Enabled ? Accent : Color.FromArgb(70, 78, 72);
+            var tr = Track;
+            float fs = Math.Max(10, Height * 0.2f);
+            using (var b = new SolidBrush(Theme.Dim)) g.DrawString(Title, Theme.Font(fs, true), b, 8, 2);
+            using (var b = new SolidBrush(acc))
+            {
+                var sf = new StringFormat { Alignment = StringAlignment.Far };
+                g.DrawString(Format(value), Theme.Font(fs * 1.15f, true), b, new RectangleF(0, 0, Width - 8, fs * 1.6f), sf);
+            }
+            using (var path = Theme.Round(tr, tr.Height / 2)) using (var b = new SolidBrush(Theme.Track)) g.FillPath(b, path);
+            // marcas: extremos y centro
+            using (var p = new Pen(Theme.A(Theme.Dim, 120), 1))
+                for (int i = 0; i <= 8; i++)
+                {
+                    float x = tr.X + tr.Width * i / 8f, h = i % 4 == 0 ? 7 : 4;
+                    g.DrawLine(p, x, tr.Bottom + 3, x, tr.Bottom + 3 + h);
+                }
+            float t = (value - Min) / (Max - Min), t0 = (Min < 0 && Max > 0) ? -Min / (Max - Min) : 0;
+            float x0 = tr.X + tr.Width * Math.Min(t, t0), x1 = tr.X + tr.Width * Math.Max(t, t0);
+            if (x1 - x0 > 0.5f)
+            {
+                var bar = new RectangleF(x0, tr.Y, x1 - x0, tr.Height);
+                for (int i = 3; i >= 1; i--)
+                    using (var b = new SolidBrush(Theme.A(acc, 26))) g.FillRectangle(b, RectangleF.Inflate(bar, 0, i * tr.Height * 0.5f));
+                using (var b = new SolidBrush(acc)) g.FillRectangle(b, bar);
+            }
+            // tirador de cristal
+            float r = Math.Max(8, tr.Height * 1.9f), cx = tr.X + tr.Width * t, cy = tr.Y + tr.Height / 2;
+            var knob = new RectangleF(cx - r, cy - r, 2 * r, 2 * r);
+            using (var path = new GraphicsPath())
+            {
+                path.AddEllipse(knob);
+                using (var pg = new PathGradientBrush(path))
+                {
+                    pg.CenterPoint = new PointF(cx - r * 0.3f, cy - r * 0.35f);
+                    pg.CenterColor = Color.FromArgb(240, 110, 122, 115);
+                    pg.SurroundColors = new[] { Color.FromArgb(250, 12, 14, 13) };
+                    g.FillPath(pg, path);
+                }
+            }
+            using (var p = new Pen(hover || dragging ? acc : Theme.A(Color.White, 140), 1.4f)) g.DrawEllipse(p, knob);
+            using (var b = new SolidBrush(acc)) g.FillEllipse(b, cx - r * 0.28f, cy - r * 0.28f, r * 0.56f, r * 0.56f);
+        }
+    }
+
+    /// <summary>Muestra de color circular; al hacer clic abre el selector de colores.</summary>
+    public class ColorSwatch : NeonControl
+    {
+        Color color = Theme.Green;
+        bool hover;
+        public event EventHandler ColorChanged;
+
+        public ColorSwatch() { Cursor = Cursors.Hand; Size = new Size(26, 26); }
+        public Color Color { get { return color; } set { color = value; Invalidate(); } }
+
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hover = true; Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = false; Invalidate(); }
+
+        protected override void OnClick(EventArgs e)
+        {
+            base.OnClick(e);
+            Color c;
+            if (ColorPicker.Pick(FindForm(), color, out c))
+            {
+                Color = c;
+                var h = ColorChanged;
+                if (h != null) h(this, EventArgs.Empty);
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            Theme.Prepare(g);
+            var r = new RectangleF(4, 4, Width - 9, Height - 9);
+            if (hover)
+                for (int i = 3; i >= 1; i--)
+                    using (var p = new Pen(Theme.A(color, 45), i * 2)) g.DrawEllipse(p, r);
+            using (var b = new SolidBrush(color)) g.FillEllipse(b, r);
+            using (var lb = new LinearGradientBrush(r, Color.FromArgb(150, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), 90f))
+                g.FillEllipse(lb, r.X + r.Width * 0.18f, r.Y + r.Height * 0.08f, r.Width * 0.64f, r.Height * 0.45f);
+            using (var p = new Pen(Theme.A(Color.White, 170), 1.2f)) g.DrawEllipse(p, r);
+        }
+    }
+
+    /// <summary>Selector de colores de Windows con una paleta de colores neón predefinida.</summary>
+    static class ColorPicker
+    {
+        static int[] custom =
+        {
+            Bgr(57, 255, 20), Bgr(0, 255, 170), Bgr(212, 255, 0), Bgr(0, 229, 255), Bgr(255, 46, 147), Bgr(176, 38, 255),
+            Bgr(255, 140, 0), Bgr(255, 234, 0), Bgr(255, 60, 60), Bgr(64, 128, 255), Bgr(255, 255, 255), Bgr(150, 255, 120),
+            Bgr(0, 200, 120), Bgr(255, 110, 199), Bgr(120, 255, 240), Bgr(200, 200, 200)
+        };
+
+        static int Bgr(int r, int g, int b) { return r | (g << 8) | (b << 16); }
+
+        public static bool Pick(IWin32Window owner, Color current, out Color result)
+        {
+            using (var dlg = new ColorDialog { Color = current, FullOpen = true, AnyColor = true, CustomColors = custom })
+            {
+                bool ok = dlg.ShowDialog(owner) == DialogResult.OK;
+                custom = dlg.CustomColors;
+                result = ok ? dlg.Color : current;
+                return ok;
+            }
+        }
+    }
+
     public class EqSlider : NeonControl
     {
         public float Min = -12, Max = 12;

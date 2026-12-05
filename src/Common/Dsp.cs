@@ -105,25 +105,21 @@ namespace OctaBass
     }
 
     /// <summary>
-    /// Pitch shifter de una octava abajo (-12 semitonos) por línea de retardo con dos
-    /// lecturas cruzadas (ventana sin²). Ideal para señales de bajo.
+    /// Pitch shifter de dos cabezales con fundido sin². Con la alineación activada, cada cabezal
+    /// nuevo arranca en la posición donde su onda coincide con la del cabezal que sale
+    /// (máxima correlación), lo que evita las cancelaciones periódicas ("vaivén").
     /// </summary>
-    public sealed class OctaveDownShifter
+    public sealed class PitchShifter
     {
         const int Size = 1 << 16, Mask = Size - 1;
-        readonly float[] buf = new float[Size];
-        int w;
-        double phase, grain;
-
-        public void Setup(double fs)
-        {
-            grain = fs * 0.070; // 70 ms de grano: cubre bien periodos de 20-100 Hz
-            Array.Clear(buf, 0, Size);
-            phase = 0;
-        }
-
         const int WinSize = 4096;
         static readonly float[] Win = MakeWin();
+
+        readonly float[] buf = new float[Size];
+        int w;
+        double fs = 48000, L = 3360, ratio = 0.5;
+        double d0, d1, a0, a1;
+        bool align = true;
 
         static float[] MakeWin()
         {
@@ -134,6 +130,23 @@ namespace OctaBass
 
         static double W(double p) { return Win[(int)(p * WinSize)]; }
 
+        public void Setup(double sampleRate)
+        {
+            fs = sampleRate;
+            Array.Clear(buf, 0, Size);
+            L = fs * 0.07;
+            a0 = 0; a1 = L / 2;
+            d0 = 2; d1 = 2 + L / 2 * (1 - ratio);
+        }
+
+        public void Set(double newRatio, double grainMs, bool alignOn)
+        {
+            ratio = Math.Max(0.25, Math.Min(0.95, newRatio));
+            align = alignOn;
+            double nL = Math.Max(fs * 0.015, Math.Min(fs * 0.2, fs * grainMs / 1000));
+            if (Math.Abs(nL - L) > 1) { a0 = a0 / L * nL; a1 = a1 / L * nL; L = nL; }
+        }
+
         double Read(double delay)
         {
             double pos = w - delay + Size;
@@ -143,27 +156,111 @@ namespace OctaBass
             return a + (b - a) * fr;
         }
 
+        /// <summary>Retardo inicial del nuevo cabezal: el más corto si no hay alineación, o el de mayor correlación.</summary>
+        double StartDelay(double otherDelay)
+        {
+            if (!align) return 2;
+            double sc = fs / 48000.0;
+            int search = (int)(fs * 0.026);          // periodos hasta ~38 Hz de entrada
+            int win = (int)(fs * 0.018);
+            int cs = Math.Max(1, (int)(2 * sc)), ws = Math.Max(1, (int)(6 * sc));
+            int pO = (int)(w - otherDelay + Size);
+            double best = double.MinValue;
+            int bestD = 2;
+            for (int d = 2; d < 2 + search; d += cs)
+            {
+                int pN = w - d + Size;
+                double c = 0, e = 0;
+                for (int j = 0; j < win; j += ws)
+                {
+                    float xn = buf[(pN - j) & Mask];
+                    c += buf[(pO - j) & Mask] * xn;
+                    e += xn * xn;
+                }
+                double score = c / Math.Sqrt(e + 1e-12);
+                if (score > best) { best = score; bestD = d; }
+            }
+            return bestD;
+        }
+
         public double Process(double x)
         {
             buf[w] = (float)x;
-            // Ratio 0.5: el retardo crece 0.5 muestras por muestra -> lectura a media velocidad.
-            phase += 0.5 / grain;
-            if (phase >= 1) phase -= 1;
-            double p2 = phase + 0.5;
-            if (p2 >= 1) p2 -= 1;
-            double y = Read(phase * grain + 2) * W(phase) + Read(p2 * grain + 2) * W(p2);
+            if (a0 >= L) { a0 -= L; d0 = StartDelay(d1); }
+            if (a1 >= L) { a1 -= L; d1 = StartDelay(d0); }
+            double y = W(a0 / L) * Read(d0) + W(a1 / L) * Read(d1);
+            double inc = 1 - ratio;
+            d0 = Math.Min(d0 + inc, Size - 8);
+            d1 = Math.Min(d1 + inc, Size - 8);
+            a0 += 1; a1 += 1;
             w = (w + 1) & Mask;
             return y;
+        }
+    }
+
+    /// <summary>Divisor de octava (estilo analógico): invierte la señal cada dos ciclos → f/2.</summary>
+    public sealed class OctaveDivider
+    {
+        double prev, sq = 1;
+        bool armed;
+
+        public double Process(double x, double env)
+        {
+            double th = 0.08 * env;
+            if (x < -th) armed = true;
+            if (armed && prev < 0 && x >= 0) { armed = false; sq = -sq; }
+            prev = x;
+            return x * sq;
+        }
+    }
+
+    /// <summary>Sintetizador subarmónico: sigue la frecuencia del bajo y genera una senoidal limpia.</summary>
+    public sealed class SubSynth
+    {
+        double fs = 48000, phase, freq = 50, prev;
+        bool armed;
+        int count;
+
+        public void Setup(double sampleRate) { fs = sampleRate; phase = 0; count = 0; }
+
+        public double Process(double x, double env, double ratio, double maxHz)
+        {
+            count++;
+            double th = 0.08 * env;
+            if (x < -th) armed = true;
+            if (armed && prev < 0 && x >= 0)
+            {
+                armed = false;
+                double f = fs / count;
+                if (f >= 18 && f <= maxHz * 1.3) freq += (f - freq) * 0.5;
+                count = 0;
+            }
+            prev = x;
+            phase += 2 * Math.PI * freq * ratio / fs;
+            if (phase > 2 * Math.PI) phase -= 2 * Math.PI;
+            return Math.Sin(phase) * env;
         }
     }
 
     /// <summary>Parámetros escritos por la interfaz y leídos por el hilo de audio.</summary>
     public sealed class DspParams
     {
+        public const int ModePitch = 0, ModeDivider = 1, ModeSynth = 2;
+
+        // Filtros del bajo
         public float BassLpFreq = 70, BassLpSlope = 24;
         public float BassHpFreq = 12, BassHpSlope = 24;
         public float BassGainDb = 0;
         public bool BassOn = true;
+        // Generador
+        public int Mode = ModePitch;
+        public float FineSemis = 0;      // -1..+1 semitono sobre -12
+        public float GrainMs = 70;       // pitch: largo del grano
+        public bool Align = true;        // pitch: alineación de fase
+        public float DetectHz = 250;     // límite superior de la banda que se analiza
+        public float Stabilizer = 50;    // 0..100 %
+        public float AttackMs = 10, ReleaseMs = 150;
+        // Voces y salida
         public float VoiceHpFreq = 40, VoiceHpSlope = 12;
         public float MasterDb = 0;
         public bool Bypass;
@@ -171,6 +268,8 @@ namespace OctaBass
         public int Version;
 
         public void Touch() { Interlocked.Increment(ref Version); }
+
+        public double Ratio { get { return Math.Pow(2, (-12 + FineSemis) / 12.0); } }
     }
 
     public sealed class DspProcessor
@@ -178,20 +277,26 @@ namespace OctaBass
         public const int Bands = 32;
         public static readonly double[] BandFreqs = MakeBands();
         const double EqQ = 4.3;      // ~1/3 de octava para 32 bandas en 10 octavas
-        const double Makeup = 1.41;  // +3 dB para compensar la pérdida del pitch shifter
+        const double Makeup = 1.41;  // +3 dB
+        public static double StabRmsMs = 30, StabSmoothMs = 8;
 
         public readonly DspParams P = new DspParams();
         double fs = 48000;
         int applied = -1;
 
-        readonly ButterworthFilter pre = new ButterworthFilter();
-        readonly OctaveDownShifter oct = new OctaveDownShifter();
+        readonly ButterworthFilter preLp = new ButterworthFilter(), preHp = new ButterworthFilter();
+        readonly PitchShifter shifter = new PitchShifter();
+        readonly OctaveDivider divider = new OctaveDivider();
+        readonly SubSynth synth = new SubSynth();
         readonly ButterworthFilter bassLp = new ButterworthFilter(), bassHp = new ButterworthFilter();
         readonly ButterworthFilter voiceL = new ButterworthFilter(), voiceR = new ButterworthFilter();
         readonly Biquad[] eqL = new Biquad[Bands], eqR = new Biquad[Bands];
         readonly bool[] eqOn = new bool[Bands];
-        bool bassOn, bassHpOn, bypass;
-        double bassGain, master;
+        bool bassOn, bassHpOn, voiceOn, bypass;
+        int mode;
+        double bassGain, master, ratio = 0.5, detectHz = 250, stabAmount;
+        double attCoef, relCoef, smoothCoef;
+        double envSrc, msSrc, msGen, rmsCoef, stabGain = 1;
 
         public float InPeak, OutPeak;
 
@@ -209,26 +314,48 @@ namespace OctaBass
 
         static int SlopeToOrder(float db) { return Math.Max(1, Math.Min(6, (int)Math.Round(db / 6))); }
         static double DbToLin(double db) { return Math.Pow(10, db / 20); }
+        double Coef(double ms) { return 1 - Math.Exp(-1.0 / Math.Max(1, ms * fs / 1000)); }
 
         public void SetSampleRate(int rate)
         {
             fs = rate;
-            oct.Setup(fs);
+            shifter.Setup(fs);
+            synth.Setup(fs);
             applied = -1;
+        }
+
+        static float Clamp(float v, float lo, float hi, float def)
+        {
+            if (float.IsNaN(v) || v < lo || v > hi) return def; // valores fuera de rango (p. ej. estado antiguo) → por defecto
+            return v;
         }
 
         void Update()
         {
             applied = P.Version;
-            pre.Set(fs, 250, 4, false);
+            var d = new DspParams();
+            mode = P.Mode >= 0 && P.Mode <= 2 ? P.Mode : 0;
+            ratio = Math.Pow(2, (-12 + Clamp(P.FineSemis, -1, 1, 0)) / 12.0);
+            detectHz = Clamp(P.DetectHz, 60, 500, d.DetectHz);
+            preLp.Set(fs, detectHz, 4, false);
+            preHp.Set(fs, 18, 2, true);
+            shifter.Set(ratio, Clamp(P.GrainMs, 15, 200, d.GrainMs), P.Align);
+            stabAmount = Clamp(P.Stabilizer, 0, 100, d.Stabilizer) / 100.0;
+            attCoef = Coef(Clamp(P.AttackMs, 0.5f, 200, d.AttackMs));
+            relCoef = Coef(Clamp(P.ReleaseMs, 5, 2000, d.ReleaseMs));
+            smoothCoef = Coef(StabSmoothMs);
+            rmsCoef = Coef(StabRmsMs);
+
             bassOn = P.BassOn;
             bassLp.Set(fs, P.BassLpFreq, SlopeToOrder(P.BassLpSlope), false);
             bassHpOn = P.BassHpFreq >= 1;
             if (bassHpOn) bassHp.Set(fs, P.BassHpFreq, SlopeToOrder(P.BassHpSlope), true);
             bassGain = DbToLin(P.BassGainDb) * Makeup;
+
+            voiceOn = P.VoiceHpFreq >= 1;
             int vo = SlopeToOrder(P.VoiceHpSlope);
-            voiceL.Set(fs, P.VoiceHpFreq, vo, true);
-            voiceR.Set(fs, P.VoiceHpFreq, vo, true);
+            if (voiceOn) { voiceL.Set(fs, P.VoiceHpFreq, vo, true); voiceR.Set(fs, P.VoiceHpFreq, vo, true); }
+
             for (int i = 0; i < Bands; i++)
             {
                 double g = P.Eq[i];
@@ -253,6 +380,37 @@ namespace OctaBass
             return x < 0 ? -y : y;
         }
 
+        double Follow(double env, double x)
+        {
+            double a = Math.Abs(x);
+            return env + (a > env ? attCoef : relCoef) * (a - env);
+        }
+
+        /// <summary>Genera la señal subarmónica a partir del bajo original (ya filtrado).</summary>
+        double Generate(double src)
+        {
+            envSrc = Follow(envSrc, src);
+            double g;
+            switch (mode)
+            {
+                case DspParams.ModeDivider: g = divider.Process(src, envSrc); break;
+                case DspParams.ModeSynth: g = synth.Process(src, envSrc, ratio, detectHz); break;
+                default: g = shifter.Process(src); break;
+            }
+            // Estabilizador: compara la energía (RMS rápida) del bajo generado con la del original
+            // y corrige las caídas en tiempo real.
+            msSrc += (src * src - msSrc) * rmsCoef;
+            msGen += (g * g - msGen) * rmsCoef;
+            double target = 1;
+            if (stabAmount > 0 && msSrc > 1e-8)
+            {
+                target = Math.Pow((msSrc + 1e-10) / (msGen + 1e-10), 0.5 * stabAmount);
+                if (target > 4) target = 4; else if (target < 0.25) target = 0.25;
+            }
+            stabGain += (target - stabGain) * smoothCoef;
+            return g * stabGain;
+        }
+
         /// <summary>Procesa un bloque estéreo en sitio.</summary>
         public void Process(float[] L, float[] R, int n)
         {
@@ -266,20 +424,20 @@ namespace OctaBass
                 if (al > ip) ip = (float)al;
                 if (bypass) continue;
 
-                // 1) Señal de bajos: octava abajo -> LPF -> HPF -> ganancia
+                // 1) Bajos: banda de análisis -> generador -> LPF -> HPF -> ganancia
                 double b = 0;
                 if (bassOn)
                 {
-                    b = pre.Process(0.5 * (l + r) + dn);
-                    b = oct.Process(b);
+                    double src = preHp.Process(preLp.Process(0.5 * (l + r) + dn));
+                    b = Generate(src);
                     b = bassLp.Process(b);
                     if (bassHpOn) b = bassHp.Process(b);
                     b *= bassGain;
                 }
 
-                // 2) Señal original (voces): solo pasa altos
-                double ol = voiceL.Process(l + dn) + b;
-                double or = voiceR.Process(r + dn) + b;
+                // 2) Señal original (voces): pasa altos opcional
+                double ol = (voiceOn ? voiceL.Process(l + dn) : l) + b;
+                double or = (voiceOn ? voiceR.Process(r + dn) : r) + b;
 
                 // 3) Ecualizador de 32 bandas sobre la mezcla
                 for (int k = 0; k < Bands; k++)

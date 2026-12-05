@@ -36,8 +36,26 @@ CÓMO FUNCIONA
     -> volumen master -> limitador suave.
 
 
+GENERADOR DE SUBGRAVES (modos)
+------------------------------
+  PITCH    Baja una octava todo el grave (lo más natural). Usa "ALINEAR FASE" encendido:
+           evita el vaivén rítmico de volumen (cancelación entre granos).
+  DIVISOR  Divisor de octava estilo analógico: muy estable, sonido más sintético.
+  SINTE    Detecta la nota del bajo y genera una senoidal pura (el sub más limpio).
+
+  AFINACIÓN DEL SUB  -13 a -11 semitonos (ajuste fino ±1 st, deslizador). PITCH y SINTE.
+  GRANO              20–150 ms (PITCH). Largo = más suave; corto = sigue mejor los golpes.
+  DETECCIÓN          80–400 Hz: límite superior del grave que se analiza.
+  ESTABILIZADOR      0–100 %: iguala el nivel del sub al del bajo original y rellena caídas.
+  ATAQUE/LIBERACIÓN  DIVISOR y SINTE: rapidez con que el sub sigue y suelta cada golpe.
+
+  Filtros: pasa altos del bajo 0–50 Hz, pasa altos de voces 0–100 Hz (0 = apagado).
+
+
 CONTROLES
 ---------
+  Colores:   el círculo de color a la derecha de cada sección cambia el color de toda la
+             sección; clic derecho sobre una perilla cambia solo esa perilla.
   Perillas:  arrastra arriba/abajo (Shift = ajuste fino), rueda del ratón,
              doble clic = valor por defecto.
   EQ:        arrastra, rueda del ratón, doble clic o clic derecho = 0 dB.

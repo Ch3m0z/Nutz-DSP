@@ -12,8 +12,8 @@ Restaurador de bajos para Windows 10 inspirado en los procesadores de car audio:
 
 | Señal | Proceso |
 |---|---|
-| Bajos | mono → octava −12 → pasa bajos 20–100 Hz → pasa altos 0–20 Hz (pendientes −6 a −36 dB/oct) → ganancia ±15 dB |
-| Voces | original estéreo → pasa altos 20–100 Hz (−6 a −36 dB/oct) |
+| Bajos | mono → generador de subgraves (PITCH con alineación de fase / DIVISOR / SINTE, afinación −12 ±1 st, estabilizador) → pasa bajos 20–100 Hz → pasa altos 0–50 Hz (pendientes −6 a −36 dB/oct) → ganancia ±15 dB |
+| Voces | original estéreo → pasa altos 0–100 Hz (−6 a −36 dB/oct) |
 | Salida | suma → EQ 32 bandas (20 Hz–20 kHz, ±12 dB) → master → limitador suave |
 
 ## Arquitectura
