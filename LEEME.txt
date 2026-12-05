@@ -1,0 +1,60 @@
+OctaBass DSP 2.0 — Restaurador de bajos (octava −12) + EQ de 32 bandas, integrado en Windows
+==========================================================================================
+
+CÓMO SE USA
+-----------
+  1. Abre OctaBass.exe
+  2. Pulsa "ACTIVAR EN WINDOWS" (solo la primera vez)
+  3. Listo. Todo el audio del sistema pasa por OctaBass, sin cables virtuales ni cambiar
+     dispositivos. Puedes cerrar la ventana: el procesado sigue funcionando, también
+     después de reiniciar. Abre la app solo cuando quieras mover perillas.
+
+  "DESACTIVAR" lo quita por completo (el sonido vuelve a ser el original al instante).
+  "BYPASS" compara rápidamente con el sonido sin procesar, sin desactivar.
+
+  La carpeta "plugin" debe quedarse junto a OctaBass.exe.
+
+
+CÓMO FUNCIONA
+-------------
+  OctaBass se integra en el motor de audio de Windows a través de Equalizer APO (ya lo
+  tienes instalado). Al activar, copia su plugin a
+      C:\Program Files\EqualizerAPO\config\OctaBass\
+  y añade la línea "Include: OctaBass.txt" al final de tu config.txt de Equalizer APO.
+  Tus otros ajustes de Equalizer APO no se tocan.
+
+  La ventana y el plugin se comunican por memoria compartida
+  (C:\ProgramData\OctaBass\state.bin): los cambios suenan al instante y ahí mismo quedan
+  guardados tus ajustes.
+
+  Señal:
+    1) BAJOS: mezcla mono -> una octava abajo (-12 semitonos)
+              -> pasa bajos 20–100 Hz (-6 a -36 dB/oct)
+              -> pasa altos 0–20 Hz (0 = apagado, -6 a -36 dB/oct) -> ganancia ±15 dB
+    2) VOCES: señal original estéreo -> pasa altos 20–100 Hz (-6 a -36 dB/oct)
+    Ambas se suman -> ecualizador de 32 bandas (20 Hz–20 kHz, ±12 dB)
+    -> volumen master -> limitador suave.
+
+
+CONTROLES
+---------
+  Perillas:  arrastra arriba/abajo (Shift = ajuste fino), rueda del ratón,
+             doble clic = valor por defecto.
+  EQ:        arrastra, rueda del ratón, doble clic o clic derecho = 0 dB.
+  Presets:   se guardan en %APPDATA%\OctaBass\Presets (*.obp).
+  La ventana se puede maximizar o redimensionar; todo se adapta al tamaño.
+
+
+SI NO SUENA EL EFECTO
+---------------------
+  - El estado debe decir "Procesando" mientras suena algo.
+  - Si dice "Activo · esperando audio" con música sonando: abre el Configurator de
+    Equalizer APO y marca el dispositivo por el que escuchas (altavoces, audífonos, HDMI).
+  - Diagnóstico del plugin: C:\ProgramData\OctaBass\plugin.log
+
+
+COMPILAR DESDE EL CÓDIGO
+------------------------
+  Ejecuta build.cmd. Solo usa herramientas incluidas en Windows (.NET Framework 4:
+  csc.exe e ilasm.exe). Código en src\ (Common = DSP compartido, Plugin = plugin VST,
+  App = interfaz). Al abrir la app nueva, el plugin instalado se actualiza solo.
