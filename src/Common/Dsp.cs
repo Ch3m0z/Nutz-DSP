@@ -1,7 +1,7 @@
 using System;
 using System.Threading;
 
-namespace OctaBass
+namespace Nutz
 {
     /// <summary>Biquad en forma directa transpuesta II (doble precisión).</summary>
     public sealed class Biquad

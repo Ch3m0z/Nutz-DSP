@@ -3,10 +3,10 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
-[assembly: System.Reflection.AssemblyTitle("OctaBass DSP Core")]
+[assembly: System.Reflection.AssemblyTitle("Nutz DSP Core")]
 [assembly: System.Reflection.AssemblyVersion("2.0.0.0")]
 
-namespace OctaBass
+namespace Nutz
 {
     /// <summary>
     /// Implementación del ABI de VST 2.4 (efecto estéreo, sin editor) para que Equalizer APO
@@ -100,9 +100,9 @@ namespace OctaBass
                     case effStopProcess:
                         return IntPtr.Zero;
                     case effGetPlugCategory: return (IntPtr)1;
-                    case effGetEffectName: WriteString(ptr, "OctaBass DSP", 32); return (IntPtr)1;
-                    case effGetProductString: WriteString(ptr, "OctaBass DSP", 64); return (IntPtr)1;
-                    case effGetVendorString: WriteString(ptr, "OctaBass", 64); return (IntPtr)1;
+                    case effGetEffectName: WriteString(ptr, "Nutz DSP", 32); return (IntPtr)1;
+                    case effGetProductString: WriteString(ptr, "Nutz DSP", 64); return (IntPtr)1;
+                    case effGetVendorString: WriteString(ptr, "Nutz DSP", 64); return (IntPtr)1;
                     case effGetVendorVersion: return (IntPtr)2000;
                     case effGetVstVersion: return (IntPtr)2400;
                     case effCanDo: return IntPtr.Zero;
@@ -234,7 +234,7 @@ namespace OctaBass
             for (int i = 0; i < 256; i++) b[i] = 0;
             Process(b, b + 64, b + 128, b + 192, 64, false);
 
-            worker = new Thread(WorkerLoop) { IsBackground = true, Priority = ThreadPriority.Highest, Name = "OctaBass DSP" };
+            worker = new Thread(WorkerLoop) { IsBackground = true, Priority = ThreadPriority.Highest, Name = "Nutz DSP" };
             worker.Start();
         }
 

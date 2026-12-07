@@ -8,13 +8,13 @@ using System.IO;
 using System.Linq;
 using System.Windows.Forms;
 
-namespace OctaBass
+namespace Nutz
 {
     public class MainForm : Form
     {
-        const string AppName = "OctaBass DSP";
+        const string AppName = "Nutʒ DSP";
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
-        static readonly string AppDataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "OctaBass");
+        static readonly string AppDataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "NutzDSP");
         static readonly string PresetDir = Path.Combine(AppDataDir, "Presets");
         static readonly string UiFile = Path.Combine(AppDataDir, "ui.ini");
 
@@ -61,7 +61,7 @@ namespace OctaBass
             MinimumSize = new Size(1040, 680);
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1200, 730);
-            Icon = MakeIcon();
+            Icon = Logo.MakeIcon(64);
 
             BuildTopBar();
             BuildGenerator();
@@ -306,21 +306,6 @@ namespace OctaBass
             secEq.Controls.Add(btnEqOn);
         }
 
-        static Icon MakeIcon()
-        {
-            var bmp = new Bitmap(32, 32);
-            using (var g = Graphics.FromImage(bmp))
-            {
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.Clear(Color.Transparent);
-                using (var b = new SolidBrush(Color.FromArgb(14, 16, 15))) g.FillEllipse(b, 1, 1, 30, 30);
-                using (var p = new Pen(Theme.A(Theme.Green, 80), 5)) g.DrawArc(p, 5, 5, 22, 22, 135, 270);
-                using (var p = new Pen(Theme.Green, 2.5f)) g.DrawArc(p, 5, 5, 22, 22, 135, 270);
-                using (var b = new SolidBrush(Theme.Green)) g.FillEllipse(b, 12, 12, 8, 8);
-            }
-            return Icon.FromHandle(bmp.GetHicon());
-        }
-
         // ------------------------------------------------------------------ colores
 
         void SetSectionColor(Section sec, Color c, bool save)
@@ -445,7 +430,7 @@ namespace OctaBass
             right -= 104 + 6;
             btnActivate.SetBounds(right - 214, 18, 214, 50);
             right -= 214 + gap;
-            int logoW = 250;
+            int logoW = 300;
             lblStatus.SetBounds(m + logoW, 14, Math.Max(50, right - m - logoW), 30);
             lblHint.SetBounds(m + logoW, 46, Math.Max(50, right - m - logoW), 44);
 
@@ -555,17 +540,20 @@ namespace OctaBass
             base.OnPaint(e);
             var g = e.Graphics;
             Theme.Prepare(g);
-            var f = Theme.Font(34, true);
+            // logo: emblema (nuez sobre onda senoidal) + "Nutʒ DSP"
+            Logo.DrawEmblem(g, new RectangleF(8, 6, 84, 84));
+            var f = Theme.Font(40, true);
+            float tx = 96, ty = 4;
             for (int i = 4; i >= 1; i--)
-                using (var b = new SolidBrush(Theme.A(Theme.Green, 18)))
+                using (var b = new SolidBrush(Theme.A(Logo.Brown, 16)))
                 {
-                    g.DrawString("OCTABASS", f, b, 14 - i, 12);
-                    g.DrawString("OCTABASS", f, b, 14 + i, 12);
-                    g.DrawString("OCTABASS", f, b, 14, 12 - i);
-                    g.DrawString("OCTABASS", f, b, 14, 12 + i);
+                    g.DrawString(Logo.Name, f, b, tx - i, ty); g.DrawString(Logo.Name, f, b, tx + i, ty);
+                    g.DrawString(Logo.Name, f, b, tx, ty - i); g.DrawString(Logo.Name, f, b, tx, ty + i);
                 }
-            using (var b = new SolidBrush(Theme.Green)) g.DrawString("OCTABASS", f, b, 14, 12);
-            using (var b = new SolidBrush(Theme.Dim)) g.DrawString("DSP  ·  restaurador de bajos", Theme.Font(12.5f, false), b, 18, 60);
+            using (var b = new SolidBrush(Logo.Brown)) g.DrawString(Logo.Name, f, b, tx, ty);
+            float nameW = g.MeasureString(Logo.Name, f, PointF.Empty, StringFormat.GenericTypographic).Width;
+            using (var b = new SolidBrush(Logo.Blue)) g.DrawString("DSP", Theme.Font(40, false), b, tx + nameW + 10, ty);
+            using (var b = new SolidBrush(Theme.Dim)) g.DrawString("restaurador de bajos", Theme.Font(12.5f, false), b, tx + 3, 60);
         }
 
         // ------------------------------------------------------------------ parámetros
@@ -680,14 +668,14 @@ namespace OctaBass
             if (!installed)
             {
                 status = "✖  Falta Equalizer APO";
-                hint = "OctaBass se integra en Windows mediante Equalizer APO (gratuito). Instálalo y vuelve a abrir OctaBass.";
+                hint = "Nutʒ DSP se integra en Windows mediante Equalizer APO (gratuito). Instálalo y vuelve a abrir Nutʒ DSP.";
                 color = Theme.Red;
                 btnActivate.Text = "DESCARGAR EQUALIZER APO";
             }
             else if (!active)
             {
                 status = "○  Desactivado";
-                hint = "Pulsa ACTIVAR EN WINDOWS y todo el audio del sistema pasará por OctaBass.";
+                hint = "Pulsa ACTIVAR EN WINDOWS y todo el audio del sistema pasará por Nutʒ DSP.";
                 color = Theme.Dim;
                 btnActivate.Text = "ACTIVAR EN WINDOWS";
             }
@@ -773,10 +761,10 @@ namespace OctaBass
         void SavePreset()
         {
             Directory.CreateDirectory(PresetDir);
-            using (var dlg = new SaveFileDialog { Filter = "Preset OctaBass (*.obp)|*.obp", DefaultExt = "obp", InitialDirectory = PresetDir })
+            using (var dlg = new SaveFileDialog { Filter = "Preset Nutʒ DSP (*.nzp)|*.nzp", DefaultExt = "nzp", InitialDirectory = PresetDir })
             {
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
-                var lines = new List<string> { "# OctaBass DSP preset v4" };
+                var lines = new List<string> { "# Nutz DSP preset v4" };
                 Action<string, float> put = (k, v) => lines.Add(k + "=" + v.ToString(Inv));
                 put("sweep", P.BassSweep); put("wide", P.BassWide); put("lps", P.BassLpSlope); put("hps", P.BassHpSlope);
                 put("limOn", P.LimOn ? 1 : 0); put("limCeil", P.LimCeilDb); put("limAtt", P.LimAttMs); put("limRel", P.LimRelMs); put("limHold", P.LimHoldMs);
@@ -794,7 +782,7 @@ namespace OctaBass
         void LoadPreset()
         {
             Directory.CreateDirectory(PresetDir);
-            using (var dlg = new OpenFileDialog { Filter = "Preset OctaBass (*.obp)|*.obp", InitialDirectory = PresetDir })
+            using (var dlg = new OpenFileDialog { Filter = "Preset Nutʒ DSP (*.nzp;*.obp)|*.nzp;*.obp", InitialDirectory = PresetDir })
             {
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
                 try

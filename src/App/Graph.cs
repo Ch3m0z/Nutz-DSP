@@ -3,7 +3,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
-namespace OctaBass
+namespace Nutz
 {
     /// <summary>Deslizador vertical genérico con pasos (p. ej. pendientes de filtro).</summary>
     public class VSlider : NeonControl

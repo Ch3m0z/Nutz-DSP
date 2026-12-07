@@ -7,13 +7,13 @@ using System.Text;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-namespace OctaBass
+namespace Nutz
 {
     /// <summary>Integración con Equalizer APO: instala el plugin y lo incluye en config.txt.</summary>
     static class Eapo
     {
-        const string IncludeLine = "Include: OctaBass.txt";
-        const string IncludeFile = "OctaBass.txt";
+        const string IncludeLine = "Include: NutzDSP.txt";
+        const string IncludeFile = "NutzDSP.txt";
 
         public static string ConfigDir
         {
@@ -60,27 +60,27 @@ namespace OctaBass
         {
             string cfg = ConfigDir;
             if (cfg == null) throw new InvalidOperationException("Equalizer APO no está instalado.");
-            string vst = Path.Combine(PluginSource, "OctaBassVST.dll"), core = Path.Combine(PluginSource, "OctaBassCore.dll");
+            string vst = Path.Combine(PluginSource, "NutzVST.dll"), core = Path.Combine(PluginSource, "NutzCore.dll");
             if (!File.Exists(vst) || !File.Exists(core))
-                throw new FileNotFoundException("Falta la carpeta 'plugin' junto a OctaBass.exe (OctaBassVST.dll y OctaBassCore.dll).");
+                throw new FileNotFoundException("Falta la carpeta 'plugin' junto a NutzDSP.exe (NutzVST.dll y NutzCore.dll).");
 
             // Carpeta por versión: un DLL cargado por el motor de audio no se puede sobrescribir.
             string hash = Hash(vst, core);
-            string root = Path.Combine(cfg, "OctaBass");
+            string root = Path.Combine(cfg, "NutzDSP");
             string dest = Path.Combine(root, hash);
-            if (!File.Exists(Path.Combine(dest, "OctaBassCore.dll")))
+            if (!File.Exists(Path.Combine(dest, "NutzCore.dll")))
             {
                 Directory.CreateDirectory(dest);
-                File.Copy(core, Path.Combine(dest, "OctaBassCore.dll"), true);
-                File.Copy(vst, Path.Combine(dest, "OctaBassVST.dll"), true);
+                File.Copy(core, Path.Combine(dest, "NutzCore.dll"), true);
+                File.Copy(vst, Path.Combine(dest, "NutzVST.dll"), true);
             }
 
             // Estado compartido con permisos para el servicio de audio
             using (SharedState.Open(true)) { }
 
             File.WriteAllText(Path.Combine(cfg, IncludeFile),
-                "# OctaBass DSP - generado automáticamente, no editar\r\n" +
-                "VSTPlugin: Library \"" + Path.Combine(dest, "OctaBassVST.dll") + "\"\r\n", new UTF8Encoding(false));
+                "# Nutz DSP - generado automáticamente, no editar\r\n" +
+                "VSTPlugin: Library \"" + Path.Combine(dest, "NutzVST.dll") + "\"\r\n", new UTF8Encoding(false));
 
             var lines = File.Exists(ConfigTxt) ? File.ReadAllLines(ConfigTxt).ToList() : new List<string>();
             if (!lines.Any(IsOurLine))
@@ -95,7 +95,7 @@ namespace OctaBass
                     try { Directory.Delete(d, true); } catch (Exception) { }
         }
 
-        /// <summary>Quita OctaBass de config.txt (Equalizer APO lo descarga al instante).</summary>
+        /// <summary>Quita Nutz DSP de config.txt (Equalizer APO lo descarga al instante).</summary>
         public static void Deactivate()
         {
             if (!Installed || !File.Exists(ConfigTxt)) return;
@@ -109,7 +109,7 @@ namespace OctaBass
         {
             try
             {
-                string vst = Path.Combine(PluginSource, "OctaBassVST.dll"), core = Path.Combine(PluginSource, "OctaBassCore.dll");
+                string vst = Path.Combine(PluginSource, "NutzVST.dll"), core = Path.Combine(PluginSource, "NutzCore.dll");
                 if (!File.Exists(vst) || !File.Exists(core)) return false;
                 string inc = File.ReadAllText(Path.Combine(ConfigDir, IncludeFile));
                 return inc.IndexOf(Hash(vst, core), StringComparison.OrdinalIgnoreCase) < 0;

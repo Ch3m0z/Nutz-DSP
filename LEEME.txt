@@ -1,30 +1,30 @@
-OctaBass DSP 2.0 — Restaurador de bajos (octava −12) + EQ de 32 bandas, integrado en Windows
+Nutʒ DSP 2.0 — Restaurador de bajos (octava −12) + EQ de 32 bandas, integrado en Windows
 ==========================================================================================
 
 CÓMO SE USA
 -----------
-  1. Abre OctaBass.exe
+  1. Abre NutzDSP.exe
   2. Pulsa "ACTIVAR EN WINDOWS" (solo la primera vez)
-  3. Listo. Todo el audio del sistema pasa por OctaBass, sin cables virtuales ni cambiar
+  3. Listo. Todo el audio del sistema pasa por Nutʒ DSP, sin cables virtuales ni cambiar
      dispositivos. Puedes cerrar la ventana: el procesado sigue funcionando, también
      después de reiniciar. Abre la app solo cuando quieras mover perillas.
 
   "DESACTIVAR" lo quita por completo (el sonido vuelve a ser el original al instante).
   "BYPASS" compara rápidamente con el sonido sin procesar, sin desactivar.
 
-  La carpeta "plugin" debe quedarse junto a OctaBass.exe.
+  La carpeta "plugin" debe quedarse junto a NutzDSP.exe.
 
 
 CÓMO FUNCIONA
 -------------
-  OctaBass se integra en el motor de audio de Windows a través de Equalizer APO (ya lo
+  Nutʒ DSP se integra en el motor de audio de Windows a través de Equalizer APO (ya lo
   tienes instalado). Al activar, copia su plugin a
-      C:\Program Files\EqualizerAPO\config\OctaBass\
-  y añade la línea "Include: OctaBass.txt" al final de tu config.txt de Equalizer APO.
+      C:\Program Files\EqualizerAPO\config\NutzDSP\
+  y añade la línea "Include: NutzDSP.txt" al final de tu config.txt de Equalizer APO.
   Tus otros ajustes de Equalizer APO no se tocan.
 
   La ventana y el plugin se comunican por memoria compartida
-  (C:\ProgramData\OctaBass\state.bin): los cambios suenan al instante y ahí mismo quedan
+  (C:\ProgramData\NutzDSP\state.bin): los cambios suenan al instante y ahí mismo quedan
   guardados tus ajustes.
 
   Señal:
@@ -90,8 +90,8 @@ CONTROLES
              doble clic = valor por defecto.
   EQ:        arrastra, rueda del ratón, doble clic o clic derecho = 0 dB.
              El botón ON/OFF del EQ lo enciende o apaga sin perder los valores.
-  Presets:   se guardan en %APPDATA%\OctaBass\Presets (*.obp). Los presets antiguos
-             (pasa bajos/pasa altos) se convierten solos al pasa banda.
+  Presets:   se guardan en %APPDATA%\NutzDSP\Presets (*.nzp). Los presets antiguos
+             (.obp, pasa bajos/pasa altos) también se cargan.
   La ventana se puede maximizar o redimensionar; todo se adapta al tamaño.
 
 
@@ -100,7 +100,7 @@ SI NO SUENA EL EFECTO
   - El estado debe decir "Procesando" mientras suena algo.
   - Si dice "Activo · esperando audio" con música sonando: abre el Configurator de
     Equalizer APO y marca el dispositivo por el que escuchas (altavoces, audífonos, HDMI).
-  - Diagnóstico del plugin: C:\ProgramData\OctaBass\plugin.log
+  - Diagnóstico del plugin: C:\ProgramData\NutzDSP\plugin.log
 
 
 COMPILAR DESDE EL CÓDIGO

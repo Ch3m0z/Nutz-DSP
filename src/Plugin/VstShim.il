@@ -1,16 +1,16 @@
 // Shim nativo del plugin: exporta VSTPluginMain (lo que busca Equalizer APO) y delega en
-// OctaBassCore.dll, cargado desde la misma carpeta. {STAMP} se reemplaza en cada compilación
+// NutzCore.dll, cargado desde la misma carpeta. {STAMP} se reemplaza en cada compilación
 // para que una versión nueva pueda cargarse sin reiniciar el servicio de audio.
 
 .assembly extern mscorlib { .publickeytoken = (B7 7A 5C 56 19 34 E0 89) .ver 4:0:0:0 }
-.assembly OctaBassVST_{STAMP} { .ver 2:0:0:0 }
-.module OctaBassVST.dll
+.assembly NutzVST_{STAMP} { .ver 2:0:0:0 }
+.module NutzVST.dll
 .corflags 0x00000000
 
 .vtfixup [1] int64 fromunmanaged at VT_01
 .data VT_01 = int64(0)
 
-.class public abstract sealed auto ansi OctaBassShim extends [mscorlib]System.Object
+.class public abstract sealed auto ansi NutzShim extends [mscorlib]System.Object
 {
   .field private static class [mscorlib]System.Reflection.MethodInfo entry
 
@@ -23,7 +23,7 @@
 
     .try
     {
-      ldsfld class [mscorlib]System.Reflection.MethodInfo OctaBassShim::entry
+      ldsfld class [mscorlib]System.Reflection.MethodInfo NutzShim::entry
       stloc.0
       ldloc.0
       brtrue.s HAVE
@@ -31,15 +31,15 @@
       call class [mscorlib]System.Reflection.Assembly [mscorlib]System.Reflection.Assembly::GetExecutingAssembly()
       callvirt instance string [mscorlib]System.Reflection.Assembly::get_Location()
       call string [mscorlib]System.IO.Path::GetDirectoryName(string)
-      ldstr "OctaBassCore.dll"
+      ldstr "NutzCore.dll"
       call string [mscorlib]System.IO.Path::Combine(string, string)
       call class [mscorlib]System.Reflection.Assembly [mscorlib]System.Reflection.Assembly::LoadFile(string)
-      ldstr "OctaBass.VstPlugin"
+      ldstr "Nutz.VstPlugin"
       callvirt instance class [mscorlib]System.Type [mscorlib]System.Reflection.Assembly::GetType(string)
       ldstr "Create"
       callvirt instance class [mscorlib]System.Reflection.MethodInfo [mscorlib]System.Type::GetMethod(string)
       dup
-      stsfld class [mscorlib]System.Reflection.MethodInfo OctaBassShim::entry
+      stsfld class [mscorlib]System.Reflection.MethodInfo NutzShim::entry
       stloc.0
 
     HAVE:
@@ -67,7 +67,7 @@
       {
         ldc.i4.s 35
         call string [mscorlib]System.Environment::GetFolderPath(valuetype [mscorlib]System.Environment/SpecialFolder)
-        ldstr "OctaBass\\shim.log"
+        ldstr "NutzDSP\\shim.log"
         call string [mscorlib]System.IO.Path::Combine(string, string)
         ldstr "Error del shim: "
         ldloc.3

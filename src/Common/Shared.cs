@@ -5,10 +5,10 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Threading;
 
-namespace OctaBass
+namespace Nutz
 {
     /// <summary>
-    /// Bloque de memoria compartida entre la interfaz (OctaBass.exe) y el plugin que corre dentro
+    /// Bloque de memoria compartida entre la interfaz (NutzDSP.exe) y el plugin que corre dentro
     /// del motor de audio de Windows (audiodg.exe). Es un archivo mapeado en memoria, así que
     /// además sirve como almacenamiento persistente de los ajustes.
     /// </summary>
@@ -31,7 +31,7 @@ namespace OctaBass
         const int OInPeak = 256, OOutPeak = 260, OBeat = 264, ORate = 268, OChannels = 272, OPrePeak = 276, OMinGain = 280;
 
         public static readonly string Dir =
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "OctaBass");
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "NutzDSP");
         public static readonly string FilePath = Path.Combine(Dir, "state.bin");
 
         FileStream fs;
@@ -61,6 +61,16 @@ namespace OctaBass
         {
             if (create)
             {
+                EnsureDir();
+            }
+            else if (!File.Exists(FilePath)) return null;
+            return OpenFile(create);
+        }
+
+        /// <summary>Crea la carpeta compartida con permisos de escritura para el servicio de audio.</summary>
+        public static void EnsureDir()
+        {
+            {
                 Directory.CreateDirectory(Dir);
                 try
                 {
@@ -73,8 +83,10 @@ namespace OctaBass
                 }
                 catch (Exception) { }
             }
-            else if (!File.Exists(FilePath)) return null;
+        }
 
+        static SharedState OpenFile(bool create)
+        {
             var s = new SharedState();
             try
             {
