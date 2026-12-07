@@ -23,8 +23,12 @@ namespace OctaBass
         const int OVHpF = 32, OVHpS = 36, OMaster = 40, OBypass = 44, OEq = 48; // 32 floats -> 176
         // v2: generador
         const int OMode = 176, OFine = 180, OGrain = 184, OAlign = 188, ODetect = 192, OStab = 196,
-                  OAttack = 200, ORelease = 204, OLayout = 208, LayoutV2 = 2;
-        const int OInPeak = 256, OOutPeak = 260, OBeat = 264, ORate = 268, OChannels = 272;
+                  OAttack = 200, ORelease = 204, OLayout = 208, LayoutV2 = 2, LayoutV3 = 3, LayoutV4 = 4;
+        // v3: pasa banda y limitador
+        const int OSweep = 212, OWide = 216, OLimOn = 220, OLimCeil = 224, OLimAtt = 228, OLimRel = 232, OLimHold = 236;
+        // v4: retención del limitador (antes anticipación) y frecuencias tope de los filtros
+        const int OBassMax = 240, OVoiceMax = 244, OEqOff = 248; // EqOff: 0 = EQ encendido
+        const int OInPeak = 256, OOutPeak = 260, OBeat = 264, ORate = 268, OChannels = 272, OPrePeak = 276, OMinGain = 280;
 
         public static readonly string Dir =
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "OctaBass");
@@ -109,13 +113,31 @@ namespace OctaBass
         /// <summary>Copia los parámetros del bloque compartido a P.</summary>
         public void Read(DspParams P)
         {
-            P.BassLpFreq = F(OLpF); P.BassLpSlope = F(OLpS);
-            P.BassHpFreq = F(OHpF); P.BassHpSlope = F(OHpS);
+            int layout = *(int*)(p + OLayout);
+            P.BassLpSlope = F(OLpS); P.BassHpSlope = F(OHpS);
+            if (layout >= LayoutV3)
+            {
+                P.BassSweep = F(OSweep); P.BassWide = F(OWide);
+                P.LimOn = *(int*)(p + OLimOn) != 0; P.LimCeilDb = F(OLimCeil);
+                if (layout >= LayoutV4)
+                {
+                    P.LimAttMs = F(OLimAtt); P.LimRelMs = F(OLimRel); P.LimHoldMs = F(OLimHold);
+                    P.BassMaxHz = F(OBassMax); P.VoiceMaxHz = F(OVoiceMax);
+                    P.EqOn = *(int*)(p + OEqOff) == 0;
+                }
+                // v3: tiempos del limitador anterior → valores por defecto del nuevo limitador
+            }
+            else
+            {
+                // Versiones anteriores guardaban pasa bajos/pasa altos: convertir a centro y ancho
+                float lp = F(OLpF), hp = F(OHpF);
+                if (lp > hp && lp <= 100) { P.BassSweep = (lp + hp) / 2; P.BassWide = lp - hp; }
+            }
             P.BassGainDb = F(OGain); P.BassOn = *(int*)(p + OBassOn) != 0;
             P.VoiceHpFreq = F(OVHpF); P.VoiceHpSlope = F(OVHpS);
             P.MasterDb = F(OMaster); P.Bypass = *(int*)(p + OBypass) != 0;
             for (int i = 0; i < 32; i++) P.Eq[i] = F(OEq + 4 * i);
-            if (*(int*)(p + OLayout) == LayoutV2)
+            if (layout >= LayoutV2)
             {
                 P.Mode = *(int*)(p + OMode); P.FineSemis = F(OFine); P.GrainMs = F(OGrain);
                 P.Align = *(int*)(p + OAlign) != 0; P.DetectHz = F(ODetect); P.Stabilizer = F(OStab);
@@ -133,8 +155,15 @@ namespace OctaBass
         /// <summary>Escribe P en el bloque compartido y avisa al plugin (incrementa la versión).</summary>
         public void Write(DspParams P)
         {
-            F(OLpF, P.BassLpFreq); F(OLpS, P.BassLpSlope);
-            F(OHpF, P.BassHpFreq); F(OHpS, P.BassHpSlope);
+            double lo, hi;
+            P.BandEdges(out lo, out hi);
+            F(OLpF, (float)hi); F(OLpS, P.BassLpSlope);
+            F(OHpF, (float)lo); F(OHpS, P.BassHpSlope);
+            F(OSweep, P.BassSweep); F(OWide, P.BassWide);
+            *(int*)(p + OLimOn) = P.LimOn ? 1 : 0; F(OLimCeil, P.LimCeilDb);
+            F(OLimAtt, P.LimAttMs); F(OLimRel, P.LimRelMs); F(OLimHold, P.LimHoldMs);
+            F(OBassMax, P.BassMaxHz); F(OVoiceMax, P.VoiceMaxHz);
+            *(int*)(p + OEqOff) = P.EqOn ? 0 : 1;
             F(OGain, P.BassGainDb); *(int*)(p + OBassOn) = P.BassOn ? 1 : 0;
             F(OVHpF, P.VoiceHpFreq); F(OVHpS, P.VoiceHpSlope);
             F(OMaster, P.MasterDb); *(int*)(p + OBypass) = P.Bypass ? 1 : 0;
@@ -142,16 +171,19 @@ namespace OctaBass
             *(int*)(p + OMode) = P.Mode; F(OFine, P.FineSemis); F(OGrain, P.GrainMs);
             *(int*)(p + OAlign) = P.Align ? 1 : 0; F(ODetect, P.DetectHz); F(OStab, P.Stabilizer);
             F(OAttack, P.AttackMs); F(ORelease, P.ReleaseMs);
-            *(int*)(p + OLayout) = LayoutV2;
+            *(int*)(p + OLayout) = LayoutV4;
             Interlocked.Increment(ref *(int*)(p + OVersion));
         }
 
         // ---- Estado que publica el plugin ----
 
-        public void Report(float inPeak, float outPeak, int rate, int channels)
+        public void Report(float inPeak, float outPeak, float prePeak, float minGain, int rate, int channels)
         {
             if (inPeak > F(OInPeak)) F(OInPeak, inPeak);
             if (outPeak > F(OOutPeak)) F(OOutPeak, outPeak);
+            if (prePeak > F(OPrePeak)) F(OPrePeak, prePeak);
+            float mg = F(OMinGain);
+            if (mg <= 0 || minGain < mg) F(OMinGain, minGain);
             *(int*)(p + ORate) = rate;
             *(int*)(p + OChannels) = channels;
             Interlocked.Increment(ref *(int*)(p + OBeat));
@@ -165,6 +197,14 @@ namespace OctaBass
         {
             inPeak = F(OInPeak); outPeak = F(OOutPeak);
             F(OInPeak, 0); F(OOutPeak, 0);
+        }
+
+        /// <summary>Pico antes del master y reducción máxima del limitador desde la última lectura.</summary>
+        public void TakeMasterStats(out float prePeak, out float minGain)
+        {
+            prePeak = F(OPrePeak); minGain = F(OMinGain);
+            if (minGain <= 0) minGain = 1;
+            F(OPrePeak, 0); F(OMinGain, 1);
         }
 
         public void Dispose()

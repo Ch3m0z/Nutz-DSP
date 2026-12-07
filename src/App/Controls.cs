@@ -391,7 +391,10 @@ namespace OctaBass
     {
         public float Min = -12, Max = 12;
         public string FreqLabel = "";
+        public bool ShowLabel = true;
         public Color Accent = Theme.Green;
+        Color Acc { get { return Enabled ? Accent : Color.FromArgb(70, 78, 72); } }
+        protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
         public event EventHandler ValueChanged;
         float value;
         bool dragging, hover;
@@ -456,9 +459,9 @@ namespace OctaBass
             {
                 var bar = new RectangleF(tr.X, Math.Min(y, zeroY), tr.Width, Math.Abs(y - zeroY));
                 for (int i = 3; i >= 1; i--)
-                    using (var b = new SolidBrush(Theme.A(Accent, 26)))
+                    using (var b = new SolidBrush(Theme.A(Acc, 26)))
                         g.FillRectangle(b, RectangleF.Inflate(bar, i * tr.Width * 0.45f, 0));
-                using (var b = new SolidBrush(Accent)) g.FillRectangle(b, bar);
+                using (var b = new SolidBrush(Acc)) g.FillRectangle(b, bar);
             }
 
             // Tirador de cristal
@@ -468,13 +471,14 @@ namespace OctaBass
             {
                 using (var lb = new LinearGradientBrush(thumb, Color.FromArgb(235, 96, 106, 100), Color.FromArgb(245, 18, 21, 19), 90f))
                     g.FillPath(lb, path);
-                using (var p = new Pen(value != 0 || hover ? Accent : Theme.A(Color.White, 120), 1.2f)) g.DrawPath(p, path);
+                using (var p = new Pen(value != 0 || hover ? Acc : Theme.A(Color.White, 120), 1.2f)) g.DrawPath(p, path);
             }
             using (var p = new Pen(Theme.A(Color.White, 150), 1)) g.DrawLine(p, thumb.X + 3, thumb.Y + 2, thumb.Right - 3, thumb.Y + 2);
 
             string v = value == 0 ? "0" : (value > 0 ? "+" : "") + value.ToString("0.#");
-            using (var b = new SolidBrush(value == 0 ? Theme.Dim : Accent))
+            using (var b = new SolidBrush(value == 0 ? Theme.Dim : Acc))
                 g.DrawString(v, Theme.Font(fs, value != 0), b, new RectangleF(-8, 0, Width + 16, LabelH), Theme.Center);
+            if (ShowLabel)
             using (var b = new SolidBrush(Theme.Dim))
                 g.DrawString(FreqLabel, Theme.Font(fs, false), b, new RectangleF(-10, Height - LabelH, Width + 20, LabelH), Theme.Center);
         }

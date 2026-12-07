@@ -22,12 +22,24 @@ namespace OctaBass
         SharedState shared;
         bool loading;
 
-        NeonButton btnActivate, btnBypass, btnBassOn, btnSave, btnLoad, btnReset, btnFlat, btnAlign;
+        NeonButton btnActivate, btnBypass, btnBassOn, btnSave, btnLoad, btnReset, btnFlat, btnAlign, btnEqOn;
+        NeonButton btnAntiClip, btnLimiter, btnLimSettings;
+        Label lblGr;
+        LimiterForm limForm;
+        TopForm bassTopForm, voiceTopForm;
+        NeonButton btnBassTop, btnVoiceTop;
+        VSlider vSlopeL, vSlopeR;
+        ResponseGraph graph;
+        Section secGraph;
+        readonly float[] peakHistory = new float[250];   // ~10 s de picos antes del master (cada 40 ms)
+        int peakPos;
+        string flashMsg;
+        int flashUntil;
         NeonButton[] modeButtons;
         Label lblStatus, lblHint;
         LevelMeter meterIn, meterOut;
         Section secGen, secBass, secVoice, secMaster, secEq;
-        Knob kLpF, kLpS, kHpF, kHpS, kGain, kVHpF, kVHpS, kMaster, kGrain, kDetect, kStab, kAtt, kRel;
+        Knob kSweep, kWide, kGain, kVHpF, kVHpS, kMaster, kGrain, kDetect, kStab, kAtt, kRel;
         HSlider sFine;
         readonly EqSlider[] eq = new EqSlider[DspProcessor.Bands];
         readonly Dictionary<Section, ColorSwatch> swatches = new Dictionary<Section, ColorSwatch>();
@@ -93,6 +105,18 @@ namespace OctaBass
             btnBypass = new NeonButton { Text = "BYPASS", Accent = Theme.Amber, Toggle = true, FontPx = 14 };
             btnBypass.Click += (s, e) => ParamsChanged();
             Controls.Add(btnBypass);
+
+            btnSave = new NeonButton { Text = "Guardar preset", Accent = Theme.Lime, FontPx = 11.5f };
+            btnSave.Click += (s, e) => SavePreset();
+            btnLoad = new NeonButton { Text = "Cargar preset", Accent = Theme.Lime, FontPx = 11.5f };
+            btnLoad.Click += (s, e) => LoadPreset();
+            btnReset = new NeonButton { Text = "Valores de fábrica", Accent = Theme.Dim, FontPx = 11.5f };
+            btnReset.Click += (s, e) =>
+            {
+                if (MessageBox.Show(this, "¿Restablecer todos los controles de sonido?", AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                    ApplyParams(new DspParams());
+            };
+            Controls.AddRange(new Control[] { btnSave, btnLoad, btnReset });
 
             meterIn = new LevelMeter { Label = "IN" };
             meterOut = new LevelMeter { Label = "OUT" };
@@ -180,37 +204,84 @@ namespace OctaBass
 
         void BuildSections()
         {
-            secBass = AddSection("bass", "BAJOS  ·  FILTROS", Theme.Green);
-            kLpF = AddKnob(secBass, "lpf", "PASA BAJOS", 20, 100, 1, 70, Hz, "Frecuencia de corte superior del sub generado.");
-            kLpS = AddKnob(secBass, "lps", "PENDIENTE LP", 6, 36, 6, 24, Slope, "Pendiente del pasa bajos.");
-            kHpF = AddKnob(secBass, "hpf", "PASA ALTOS", 0, 50, 1, 12, v => v < 1 ? "OFF" : Hz(v), "Filtro subsónico del sub (0 = apagado).");
-            kHpS = AddKnob(secBass, "hps", "PENDIENTE HP", 6, 36, 6, 24, Slope, "Pendiente del pasa altos.");
-            kGain = AddKnob(secBass, "gain", "GANANCIA", -15, 15, 0.5f, 0, Db, "Nivel del sub generado.");
+            secBass = AddSection("bass", "BAJOS  ·  PASA BANDA", Theme.Green);
+            kSweep = AddKnob(secBass, "sweep", "SWEEP", 0, 100, 1, 41, Hz, "Centro del pasa banda (0–100 Hz): mueve toda la banda del sub.");
+            kWide = AddKnob(secBass, "wide", "WIDE", 4, 100, 1, 58, Hz, "Ancho del pasa banda en Hz.\nEstrecho = sub concentrado en una zona; ancho = cubre más notas.");
+            vSlopeL = AddVSlider(secBass, "slopeL", "PEND. IZQ.", "Pendiente del lado izquierdo (graves) del pasa banda.");
+            vSlopeR = AddVSlider(secBass, "slopeR", "PEND. DER.", "Pendiente del lado derecho (agudos) del pasa banda.");
+            kGain = AddKnob(secBass, "gain", "GANANCIA", -15, 30, 0.5f, 0, Db, "Nivel del sub generado (hasta +30 dB).");
             btnBassOn = new NeonButton { Text = "ON", Accent = secBass.Accent, Toggle = true, Checked = true, FontPx = 12 };
             btnBassOn.Click += (s, e) => { btnBassOn.Text = btnBassOn.Checked ? "ON" : "OFF"; ParamsChanged(); };
             secBass.Controls.Add(btnBassOn);
+            bassTopForm = new TopForm("Pasa banda — frecuencia tope", "BAJOS · RANGO DEL PASA BANDA", DspParams.BassMaxMin, DspParams.BassMaxMax, 100,
+                "Frecuencia más alta a la que puede llegar el pasa banda del bajo.\nSWEEP y WIDE trabajan de 0 hasta este tope.", secBass.Accent);
+            bassTopForm.Changed += (s, e) => { ApplyRanges(); ParamsChanged(); };
+            btnBassTop = new NeonButton { Text = "⚙", Accent = secBass.Accent, FontPx = 15 };
+            btnBassTop.Click += (s, e) => ShowPopup(bassTopForm);
+            tips.SetToolTip(btnBassTop, "Frecuencia tope del pasa banda");
+            secBass.Controls.Add(btnBassTop);
 
             secVoice = AddSection("voice", "VOCES  ·  ORIGINAL", Theme.Aqua);
             kVHpF = AddKnob(secVoice, "vhpf", "PASA ALTOS", 0, 100, 1, 40, v => v < 1 ? "OFF" : Hz(v), "Pasa altos de la señal original (0 = apagado).");
             kVHpS = AddKnob(secVoice, "vhps", "PENDIENTE", 6, 36, 6, 12, Slope, "Pendiente del pasa altos de voces.");
+            voiceTopForm = new TopForm("Pasa altos de voces — frecuencia tope", "VOCES · RANGO DEL PASA ALTOS", DspParams.VoiceMaxMin, DspParams.VoiceMaxMax, 100,
+                "Frecuencia más alta a la que puede llegar el pasa altos de voces.\nLa perilla PASA ALTOS trabaja de 0 hasta este tope.", secVoice.Accent);
+            voiceTopForm.Changed += (s, e) => { ApplyRanges(); ParamsChanged(); };
+            btnVoiceTop = new NeonButton { Text = "⚙", Accent = secVoice.Accent, FontPx = 15 };
+            btnVoiceTop.Click += (s, e) => ShowPopup(voiceTopForm);
+            tips.SetToolTip(btnVoiceTop, "Frecuencia tope del pasa altos de voces");
+            secVoice.Controls.Add(btnVoiceTop);
 
             secMaster = AddSection("master", "MASTER", Theme.Lime);
             kMaster = AddKnob(secMaster, "master", "VOLUMEN", -30, 6, 0.5f, 0, Db, "Volumen general.");
-            btnSave = new NeonButton { Text = "Guardar preset", Accent = secMaster.Accent };
-            btnSave.Click += (s, e) => SavePreset();
-            btnLoad = new NeonButton { Text = "Cargar preset", Accent = secMaster.Accent };
-            btnLoad.Click += (s, e) => LoadPreset();
-            btnReset = new NeonButton { Text = "Valores de fábrica", Accent = Theme.Dim };
-            btnReset.Click += (s, e) =>
-            {
-                if (MessageBox.Show(this, "¿Restablecer todos los controles de sonido?", AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
-                    ApplyParams(new DspParams());
-            };
-            secMaster.Controls.AddRange(new Control[] { btnSave, btnLoad, btnReset });
+            btnAntiClip = new NeonButton { Text = "AJUSTAR SIN CLIPPING", Accent = secMaster.Accent, FontPx = 12 };
+            btnAntiClip.Click += (s, e) => AutoMaster();
+            tips.SetToolTip(btnAntiClip, "Ajusta el VOLUMEN al máximo posible sin que los picos (sobre todo del bajo)\nsuperen 0 dBFS, según lo que ha sonado en los últimos 10 segundos.");
+            btnLimiter = new NeonButton { Text = "LIMITADOR", Accent = secMaster.Accent, Toggle = true, Checked = true, FontPx = 12 };
+            btnLimiter.Click += (s, e) => ParamsChanged();
+            tips.SetToolTip(btnLimiter, "Encendido: limitador limpio, evita la distorsión.\nApagado: saturador a toda potencia (distorsiona como un amplificador forzado).");
+            btnLimSettings = new NeonButton { Text = "⚙", Accent = secMaster.Accent, FontPx = 15 };
+            btnLimSettings.Click += (s, e) => ShowPopup(limForm);
+            tips.SetToolTip(btnLimSettings, "Ajustes del limitador");
+            lblGr = new Label { AutoSize = false, BackColor = Color.Transparent, ForeColor = Theme.Dim, Font = Theme.Font(11.5f, true), TextAlign = ContentAlignment.MiddleLeft };
+            secMaster.Controls.AddRange(new Control[] { btnAntiClip, btnLimiter, btnLimSettings, lblGr });
+
+            limForm = new LimiterForm(secMaster.Accent);
+            limForm.Changed += (s, e) => ParamsChanged();
+        }
+        void UpdateEqUi() { foreach (var q in eq) q.Enabled = btnEqOn.Checked; btnFlat.Enabled = btnEqOn.Checked; }
+
+        void ShowPopup(Form f) { if (!f.Visible) f.Show(this); f.Activate(); }
+
+        /// <summary>Ajusta el rango de las perillas de filtros a la frecuencia tope elegida.</summary>
+        void ApplyRanges()
+        {
+            float bt = bassTopForm.Freq.Value, vt = voiceTopForm.Freq.Value;
+            float sw = kSweep.Value, wd = kWide.Value, vh = kVHpF.Value;
+            kSweep.Max = bt; kWide.Max = bt; kVHpF.Max = vt;
+            kSweep.Value = Math.Min(sw, bt); kWide.Value = Math.Min(wd, bt); kVHpF.Value = Math.Min(vh, vt);
+            kSweep.Invalidate(); kWide.Invalidate(); kVHpF.Invalidate();
+            tips.SetToolTip(kSweep, "Centro del pasa banda (0–" + bt.ToString("0") + " Hz): mueve toda la banda del sub.");
+            tips.SetToolTip(kVHpF, "Pasa altos de la señal original (0–" + vt.ToString("0") + " Hz, 0 = apagado).");
+        }
+
+        VSlider AddVSlider(Section sec, string id, string title, string tip)
+        {
+            var v = new VSlider { Name = id, Title = title, Min = 6, Max = 36, Step = 6, Default = 24, Accent = sec.Accent, Format = x => "-" + x.ToString("0") + " dB" };
+            v.Value = 24;
+            v.ValueChanged += (s, e) => ParamsChanged();
+            v.MouseUp += (s, e) => { if (e.Button == MouseButtons.Right) PickKnobColor(v); };
+            tips.SetToolTip(v, tip + "\n-6 a -36 dB/oct · rueda · doble clic = -24 · clic derecho = color");
+            sec.Controls.Add(v);
+            return v;
         }
 
         void BuildEq()
         {
+            secGraph = AddSection("graph", "RESPUESTA  ·  CURVAS", Theme.Lime);
+            graph = new ResponseGraph { Params = P };
+            secGraph.Controls.Add(graph);
+
             secEq = AddSection("eq", "ECUALIZADOR  ·  32 BANDAS  ·  ±12 dB", Theme.Green);
             for (int i = 0; i < eq.Length; i++)
             {
@@ -229,6 +300,10 @@ namespace OctaBass
                 ParamsChanged();
             };
             secEq.Controls.Add(btnFlat);
+            btnEqOn = new NeonButton { Text = "ON", Accent = secEq.Accent, Toggle = true, Checked = true, FontPx = 12 };
+            btnEqOn.Click += (s, e) => { btnEqOn.Text = btnEqOn.Checked ? "ON" : "OFF"; UpdateEqUi(); ParamsChanged(); };
+            tips.SetToolTip(btnEqOn, "Enciende o apaga el ecualizador de 32 bandas\n(los valores de las bandas se conservan).");
+            secEq.Controls.Add(btnEqOn);
         }
 
         static Icon MakeIcon()
@@ -258,8 +333,20 @@ namespace OctaBass
                 var h = ctl as HSlider; if (h != null) { h.Accent = c; uiColors.Remove("knob." + h.Name); h.Invalidate(); }
                 var b = ctl as NeonButton; if (b != null && b != btnReset) { b.Accent = c; b.Invalidate(); }
                 var q = ctl as EqSlider; if (q != null) { q.Accent = c; q.Invalidate(); }
+                var v = ctl as VSlider; if (v != null) { v.Accent = c; uiColors.Remove("knob." + v.Name); v.Invalidate(); }
             }
             sec.Invalidate();
+            if (graph != null)
+            {
+                if (sec == secBass) graph.BassColor = c;
+                else if (sec == secVoice) graph.VoiceColor = c;
+                else if (sec == secEq) graph.EqColor = c;
+                else if (sec == secGraph) graph.TotalColor = c;
+                graph.Invalidate();
+            }
+            if (sec == secBass && bassTopForm != null) { bassTopForm.Freq.Accent = c; bassTopForm.Freq.Invalidate(); }
+            if (sec == secVoice && voiceTopForm != null) { voiceTopForm.Freq.Accent = c; voiceTopForm.Freq.Invalidate(); }
+            if (sec == secMaster && limForm != null) foreach (var k in new[] { limForm.Ceil, limForm.Attack, limForm.Release, limForm.Hold }) { k.Accent = c; k.Invalidate(); }
             uiColors["section." + sec.Name] = c;
             if (save) SaveUiColors();
         }
@@ -268,9 +355,10 @@ namespace OctaBass
         {
             var k = ctl as Knob;
             var h = ctl as HSlider;
-            Color cur = k != null ? k.Accent : h.Accent, c;
+            var v = ctl as VSlider;
+            Color cur = k != null ? k.Accent : h != null ? h.Accent : v.Accent, c;
             if (!ColorPicker.Pick(this, cur, out c)) return;
-            if (k != null) k.Accent = c; else h.Accent = c;
+            if (k != null) k.Accent = c; else if (h != null) h.Accent = c; else v.Accent = c;
             ctl.Invalidate();
             uiColors["knob." + ctl.Name] = c;
             SaveUiColors();
@@ -309,6 +397,7 @@ namespace OctaBass
                         var ctl = sec.Controls[id];
                         var k = ctl as Knob; if (k != null) k.Accent = c;
                         var h = ctl as HSlider; if (h != null) h.Accent = c;
+                        var v = ctl as VSlider; if (v != null) v.Accent = c;
                         if (ctl != null) uiColors["knob." + id] = c;
                     }
                 }
@@ -343,14 +432,19 @@ namespace OctaBass
 
             // Barra superior
             int right = W - m;
-            int meterW = Math.Min(260, W / 5);
+            int meterW = Math.Min(230, W / 6);
             meterIn.SetBounds(right - meterW, 22, meterW, 16);
             meterOut.SetBounds(right - meterW, 46, meterW, 16);
             right -= meterW + gap;
-            btnBypass.SetBounds(right - 110, 18, 110, 50);
-            right -= 110 + 6;
-            btnActivate.SetBounds(right - 230, 18, 230, 50);
-            right -= 230 + gap;
+            int pw = 140;
+            btnSave.SetBounds(right - pw, 6, pw, 28);
+            btnLoad.SetBounds(right - pw, 34, pw, 28);
+            btnReset.SetBounds(right - pw, 62, pw, 28);
+            right -= pw + 6;
+            btnBypass.SetBounds(right - 104, 18, 104, 50);
+            right -= 104 + 6;
+            btnActivate.SetBounds(right - 214, 18, 214, 50);
+            right -= 214 + gap;
             int logoW = 250;
             lblStatus.SetBounds(m + logoW, 14, Math.Max(50, right - m - logoW), 30);
             lblHint.SetBounds(m + logoW, 46, Math.Max(50, right - m - logoW), 44);
@@ -374,39 +468,71 @@ namespace OctaBass
             btnAlign.SetBounds(secGen.Width - 36 - 150, 4, 144, 30);
             y += genH + gap;
 
-            // --- Filtros / voces / master ---
+            // --- Bajos / voces / master ---
             int knobH = rowH - 48;
             int knobW = (int)(knobH * 0.8);
-            int masterExtra = 170;
+            int sliderW = Math.Max(54, (int)(knobW * 0.62));
+            int masterExtra = 210;
             int availW = W - 2 * m - 2 * gap;
-            if (8 * knobW + masterExtra + 72 > availW) { knobW = (availW - masterExtra - 72) / 8; knobH = Math.Min(knobH, (int)(knobW * 1.3)); }
-            int spare = availW - (8 * knobW + masterExtra + 72);
-            int bassW = 5 * knobW + 24 + spare * 5 / 9;
+            int need = 6 * knobW + 2 * sliderW + masterExtra + 72;
+            if (need > availW)
+            {
+                knobW = (availW - masterExtra - 72 - 2 * sliderW) / 6;
+                knobH = Math.Min(knobH, (int)(knobW * 1.3));
+                need = 6 * knobW + 2 * sliderW + masterExtra + 72;
+            }
+            int spare = availW - need;
+            int bassW = 3 * knobW + 2 * sliderW + 24 + spare * 5 / 9;
             int voiceW = 2 * knobW + 24 + spare * 2 / 9;
             int masterW = availW - bassW - voiceW;
             secBass.SetBounds(m, y, bassW, rowH);
             secVoice.SetBounds(m + bassW + gap, y, voiceW, rowH);
             secMaster.SetBounds(m + bassW + voiceW + 2 * gap, y, masterW, rowH);
-            PlaceKnobs(secBass, new[] { kLpF, kLpS, kHpF, kHpS, kGain }, knobW, knobH, rowH);
+
+            // bajos: SWEEP, WIDE, pendiente izq., pendiente der., GANANCIA
+            Control[] bassCtl = { kSweep, kWide, vSlopeL, vSlopeR, kGain };
+            // las perillas reciben su ancho completo; los dos deslizadores van juntos como pareja
+            int inner = bassW - 16, pairGap = 6;
+            int bk = Math.Min(knobW, (inner - 2 * sliderW - pairGap - 4 * 8) / 3);   // nunca se solapan
+            int[] bwid = { bk, bk, sliderW, sliderW, bk };
+            float space = Math.Max(4, (inner - 3 * bk - 2 * sliderW - pairGap) / 5f);
+            int ky = 40 + (rowH - 40 - knobH) / 2;
+            float bxp = 8 + space;
+            for (int i = 0; i < 5; i++)
+            {
+                bassCtl[i].SetBounds((int)bxp, ky, bwid[i], knobH);
+                bxp += bwid[i] + (i == 2 ? pairGap : space);
+            }
             PlaceKnobs(secVoice, new[] { kVHpF, kVHpS }, knobW, knobH, rowH);
             btnBassOn.SetBounds(bassW - 36 - 66, 5, 60, 28);
+            btnBassTop.SetBounds(bassW - 36 - 66 - 34, 5, 28, 28);
+            btnVoiceTop.SetBounds(voiceW - 36 - 34, 5, 28, 28);
 
             int mk = Math.Min(knobW, masterW - masterExtra - 10);
-            kMaster.SetBounds(12, 40 + (rowH - 40 - knobH) / 2, mk, knobH);
-            int bx = 12 + mk + 10, bwm = Math.Min(200, masterW - bx - 12), bh = Math.Min(40, (rowH - 60) / 3);
-            int by = 44 + (rowH - 52 - 3 * bh - 12) / 2;
-            btnSave.SetBounds(bx, by, bwm, bh);
-            btnLoad.SetBounds(bx, by + bh + 6, bwm, bh);
-            btnReset.SetBounds(bx, by + 2 * (bh + 6), bwm, bh);
+            kMaster.SetBounds(10, ky, mk, knobH);
+            int bx = 10 + mk + 10, bwm = Math.Min(230, masterW - bx - 12), bh = Math.Min(38, (rowH - 64) / 3);
+            int by = 42 + (rowH - 50 - 3 * bh - 12) / 2;
+            btnAntiClip.SetBounds(bx, by, bwm, bh);
+            btnLimiter.SetBounds(bx, by + bh + 6, bwm - bh - 4, bh);
+            btnLimSettings.SetBounds(bx + bwm - bh, by + bh + 6, bh, bh);
+            lblGr.SetBounds(bx + 4, by + 2 * (bh + 6), bwm, bh);
             y += rowH + gap;
 
-            // --- Ecualizador ---
+            // --- Gráfica (izquierda) y ecualizador (derecha), mitad y mitad ---
             int eqH = H - y - m;
-            secEq.SetBounds(m, y, W - 2 * m, eqH);
-            float sw = (secEq.Width - 24) / (float)eq.Length;
+            int halfW = (W - 2 * m - gap) / 2;
+            secGraph.SetBounds(m, y, halfW, eqH);
+            graph.SetBounds(8, 38, halfW - 16, eqH - 44);
+            secEq.SetBounds(m + halfW + gap, y, W - 2 * m - gap - halfW, eqH);
+            float sw = (secEq.Width - 20) / (float)eq.Length;
+            bool every = sw >= 24;
             for (int i = 0; i < eq.Length; i++)
-                eq[i].SetBounds(12 + (int)(i * sw), 40, (int)Math.Ceiling(sw), eqH - 50);
-            btnFlat.SetBounds(secEq.Width - 36 - 114, 4, 108, 30);
+            {
+                eq[i].SetBounds(10 + (int)(i * sw), 40, (int)Math.Ceiling(sw), eqH - 50);
+                eq[i].ShowLabel = every || i % 2 == 0;
+            }
+            btnFlat.SetBounds(secEq.Width - 36 - 104, 4, 98, 30);
+            btnEqOn.SetBounds(secEq.Width - 36 - 104 - 66, 5, 60, 28);
 
             foreach (var kv in swatches) kv.Value.SetBounds(kv.Key.Width - 36, 6, 26, 26);
 
@@ -464,22 +590,34 @@ namespace OctaBass
         void ParamsChanged()
         {
             if (loading) return;
-            P.BassLpFreq = kLpF.Value; P.BassLpSlope = kLpS.Value;
-            P.BassHpFreq = kHpF.Value; P.BassHpSlope = kHpS.Value;
+            P.BassSweep = kSweep.Value; P.BassWide = kWide.Value;
+            P.BassHpSlope = vSlopeL.Value; P.BassLpSlope = vSlopeR.Value;
             P.BassGainDb = kGain.Value; P.BassOn = btnBassOn.Checked;
             P.FineSemis = sFine.Value; P.GrainMs = kGrain.Value; P.Align = btnAlign.Checked;
             P.DetectHz = kDetect.Value; P.Stabilizer = kStab.Value; P.AttackMs = kAtt.Value; P.ReleaseMs = kRel.Value;
             P.VoiceHpFreq = kVHpF.Value; P.VoiceHpSlope = kVHpS.Value;
             P.MasterDb = kMaster.Value; P.Bypass = btnBypass.Checked;
+            P.LimOn = btnLimiter.Checked;
+            P.LimCeilDb = limForm.Ceil.Value; P.LimAttMs = limForm.Attack.Value;
+            P.LimRelMs = limForm.Release.Value; P.LimHoldMs = limForm.Hold.Value;
+            P.BassMaxHz = bassTopForm.Freq.Value; P.VoiceMaxHz = voiceTopForm.Freq.Value;
             for (int i = 0; i < eq.Length; i++) P.Eq[i] = eq[i].Value;
+            P.EqOn = btnEqOn.Checked;
             if (shared != null) shared.Write(P); // el plugin lo aplica en el siguiente bloque de audio
+            double lo, hi;
+            P.BandEdges(out lo, out hi);
+            secBass.Title = "BAJOS  ·  PASA BANDA  " + (lo < 1 ? "0" : lo.ToString("0")) + "–" + hi.ToString("0") + " Hz";
+            secBass.Invalidate(new Rectangle(0, 0, secBass.Width, 36));
+            graph.Recompute();
         }
 
         void ApplyParams(DspParams src)
         {
             loading = true;
-            kLpF.Value = src.BassLpFreq; kLpS.Value = src.BassLpSlope;
-            kHpF.Value = src.BassHpFreq; kHpS.Value = src.BassHpSlope;
+            bassTopForm.Freq.Value = (float)src.BassTop; voiceTopForm.Freq.Value = (float)src.VoiceTop;
+            ApplyRanges();
+            kSweep.Value = src.BassSweep; kWide.Value = src.BassWide;
+            vSlopeL.Value = src.BassHpSlope; vSlopeR.Value = src.BassLpSlope;
             kGain.Value = src.BassGainDb;
             btnBassOn.Checked = src.BassOn; btnBassOn.Text = src.BassOn ? "ON" : "OFF"; btnBassOn.Invalidate();
             P.Mode = src.Mode >= 0 && src.Mode <= 2 ? src.Mode : 0;
@@ -489,7 +627,11 @@ namespace OctaBass
             kVHpF.Value = src.VoiceHpFreq; kVHpS.Value = src.VoiceHpSlope;
             kMaster.Value = src.MasterDb;
             btnBypass.Checked = src.Bypass; btnBypass.Invalidate();
+            btnLimiter.Checked = src.LimOn; btnLimiter.Invalidate();
+            limForm.Ceil.Value = src.LimCeilDb; limForm.Attack.Value = src.LimAttMs;
+            limForm.Release.Value = src.LimRelMs; limForm.Hold.Value = src.LimHoldMs;
             for (int i = 0; i < eq.Length; i++) eq[i].Value = src.Eq[i];
+            btnEqOn.Checked = src.EqOn; btnEqOn.Text = src.EqOn ? "ON" : "OFF"; btnEqOn.Invalidate(); UpdateEqUi();
             loading = false;
             UpdateModeUi();
             ParamsChanged();
@@ -560,7 +702,7 @@ namespace OctaBass
             else
             {
                 status = "●  Activo  ·  esperando audio";
-                hint = "Reproduce algo. Si no reacciona, marca tus altavoces en el Configurator de Equalizer APO.";
+                hint = "Reproduce algo. Si no reacciona, revisa el Configurator de Equalizer APO.";
                 color = Theme.Lime;
                 btnActivate.Text = "DESACTIVAR";
             }
@@ -569,6 +711,7 @@ namespace OctaBass
             btnActivate.Invalidate();
             if (lblStatus.Text != status) lblStatus.Text = status;
             if (lblStatus.ForeColor != color) lblStatus.ForeColor = color;
+            if (flashMsg != null && Environment.TickCount - flashUntil < 0) hint = flashMsg;
             if (lblHint.Text != hint) lblHint.Text = hint;
         }
 
@@ -578,6 +721,51 @@ namespace OctaBass
             if (shared != null && Environment.TickCount - lastBeatTick < 1500) shared.TakePeaks(out ip, out op);
             meterIn.Push(ip);
             meterOut.Push(op);
+
+            float pre = 0, mg = 1;
+            if (shared != null && Environment.TickCount - lastBeatTick < 1500) shared.TakeMasterStats(out pre, out mg);
+            peakHistory[peakPos] = pre;
+            peakPos = (peakPos + 1) % peakHistory.Length;
+            grDisplay = Math.Min(mg, grDisplay + (1 - grDisplay) * 0.15f);
+            string gr;
+            Color gc;
+            if (!P.LimOn) { gr = "Saturador (limitador apagado)"; gc = Theme.Dim; }
+            else
+            {
+                double db = 20 * Math.Log10(Math.Max(grDisplay, 1e-4));
+                gr = db < -0.05 ? "Reducción  " + db.ToString("0.0") + " dB" : "Reducción  0.0 dB";
+                gc = db < -6 ? Theme.Red : db < -1 ? Theme.Amber : Theme.Dim;
+            }
+            if (lblGr.Text != gr) lblGr.Text = gr;
+            if (lblGr.ForeColor != gc) lblGr.ForeColor = gc;
+        }
+
+        float grDisplay = 1;
+
+        /// <summary>Ajusta el master al máximo sin clipping según los picos de los últimos ~10 s.</summary>
+        void AutoMaster()
+        {
+            float peak = peakHistory.Max();
+            if (peak < 1e-4f)
+            {
+                Flash("Reproduce música unos segundos y vuelve a pulsar AJUSTAR SIN CLIPPING.", 5000);
+                return;
+            }
+            double peakDb = 20 * Math.Log10(peak);
+            double target = Math.Floor((-peakDb - 0.3) * 2) / 2;   // 0,3 dB de margen, pasos de 0,5 dB hacia abajo
+            double applied = Math.Max(kMaster.Min, Math.Min(kMaster.Max, target));
+            kMaster.Value = (float)applied;
+            string msg = "Pico antes del master: " + peakDb.ToString("+0.0;-0.0") + " dBFS  →  VOLUMEN " + applied.ToString("+0.0;-0.0") + " dB";
+            if (applied > target + 0.01) msg += "  (al mínimo: baja la GANANCIA del bajo)";
+            else if (applied < target - 0.01) msg += "  (al máximo permitido)";
+            Flash(msg, 6000);
+        }
+
+        void Flash(string msg, int ms)
+        {
+            flashMsg = msg;
+            flashUntil = Environment.TickCount + ms;
+            lblHint.Text = msg;
         }
 
         // ------------------------------------------------------------------ presets
@@ -588,14 +776,17 @@ namespace OctaBass
             using (var dlg = new SaveFileDialog { Filter = "Preset OctaBass (*.obp)|*.obp", DefaultExt = "obp", InitialDirectory = PresetDir })
             {
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
-                var lines = new List<string> { "# OctaBass DSP preset v2" };
+                var lines = new List<string> { "# OctaBass DSP preset v4" };
                 Action<string, float> put = (k, v) => lines.Add(k + "=" + v.ToString(Inv));
-                put("lpf", P.BassLpFreq); put("lps", P.BassLpSlope); put("hpf", P.BassHpFreq); put("hps", P.BassHpSlope);
+                put("sweep", P.BassSweep); put("wide", P.BassWide); put("lps", P.BassLpSlope); put("hps", P.BassHpSlope);
+                put("limOn", P.LimOn ? 1 : 0); put("limCeil", P.LimCeilDb); put("limAtt", P.LimAttMs); put("limRel", P.LimRelMs); put("limHold", P.LimHoldMs);
+                put("bassMax", P.BassMaxHz); put("voiceMax", P.VoiceMaxHz);
                 put("gain", P.BassGainDb); put("vhpf", P.VoiceHpFreq); put("vhps", P.VoiceHpSlope); put("master", P.MasterDb);
                 put("mode", P.Mode); put("fine", P.FineSemis); put("grain", P.GrainMs); put("align", P.Align ? 1 : 0);
                 put("detect", P.DetectHz); put("stab", P.Stabilizer); put("attack", P.AttackMs); put("release", P.ReleaseMs);
                 lines.Add("bassOn=" + (P.BassOn ? "1" : "0"));
                 for (int i = 0; i < 32; i++) put("eq" + i, P.Eq[i]);
+                put("eqOn", P.EqOn ? 1 : 0);
                 File.WriteAllLines(dlg.FileName, lines.ToArray());
             }
         }
@@ -620,8 +811,20 @@ namespace OctaBass
                         string s; float v;
                         return d.TryGetValue(k, out s) && float.TryParse(s, NumberStyles.Float, Inv, out v) ? v : def;
                     };
-                    p.BassLpFreq = get("lpf", p.BassLpFreq); p.BassLpSlope = get("lps", p.BassLpSlope);
-                    p.BassHpFreq = get("hpf", p.BassHpFreq); p.BassHpSlope = get("hps", p.BassHpSlope);
+                    p.BassLpSlope = get("lps", p.BassLpSlope); p.BassHpSlope = get("hps", p.BassHpSlope);
+                    if (d.ContainsKey("sweep")) { p.BassSweep = get("sweep", p.BassSweep); p.BassWide = get("wide", p.BassWide); }
+                    else if (d.ContainsKey("lpf"))
+                    {
+                        // preset antiguo (pasa bajos / pasa altos)
+                        float lpf = Math.Min(100, get("lpf", 70)), hpf = get("hpf", 12);
+                        if (lpf > hpf) { p.BassSweep = (lpf + hpf) / 2; p.BassWide = lpf - hpf; }
+                    }
+                    p.LimOn = get("limOn", 1) != 0; p.LimCeilDb = get("limCeil", p.LimCeilDb);
+                    if (d.ContainsKey("limHold"))
+                    {
+                        p.LimAttMs = get("limAtt", p.LimAttMs); p.LimRelMs = get("limRel", p.LimRelMs); p.LimHoldMs = get("limHold", p.LimHoldMs);
+                    }
+                    p.BassMaxHz = get("bassMax", p.BassMaxHz); p.VoiceMaxHz = get("voiceMax", p.VoiceMaxHz);
                     p.BassGainDb = get("gain", p.BassGainDb);
                     p.VoiceHpFreq = get("vhpf", p.VoiceHpFreq); p.VoiceHpSlope = get("vhps", p.VoiceHpSlope);
                     p.MasterDb = get("master", p.MasterDb);
@@ -631,6 +834,7 @@ namespace OctaBass
                     p.BassOn = get("bassOn", 1) != 0;
                     p.Bypass = btnBypass.Checked;
                     for (int i = 0; i < 32; i++) p.Eq[i] = get("eq" + i, 0);
+                    p.EqOn = get("eqOn", 1) != 0;
                     ApplyParams(p);
                 }
                 catch (Exception ex) { MessageBox.Show(this, "No se pudo leer el preset: " + ex.Message, AppName); }

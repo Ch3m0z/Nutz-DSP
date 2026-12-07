@@ -25,6 +25,15 @@ namespace OctaBass
             a1 = na1 / na0; a2 = na2 / na0;
         }
 
+        /// <summary>Magnitud |H| a la frecuencia angular w (rad/muestra).</summary>
+        public double Magnitude(double w)
+        {
+            double c1 = Math.Cos(w), s1 = Math.Sin(w), c2 = Math.Cos(2 * w), s2 = Math.Sin(2 * w);
+            double nr = b0 + b1 * c1 + b2 * c2, ni = -(b1 * s1 + b2 * s2);
+            double dr = 1 + a1 * c1 + a2 * c2, di = -(a1 * s1 + a2 * s2);
+            return Math.Sqrt((nr * nr + ni * ni) / (dr * dr + di * di));
+        }
+
         public void SetLowPass(double fs, double f, double q)
         {
             double w = 2 * Math.PI * f / fs, c = Math.Cos(w), al = Math.Sin(w) / (2 * q);
@@ -101,6 +110,13 @@ namespace OctaBass
         {
             for (int i = 0; i < count; i++) x = st[i].Process(x);
             return x;
+        }
+
+        public double Magnitude(double w)
+        {
+            double m = 1;
+            for (int i = 0; i < count; i++) m *= st[i].Magnitude(w);
+            return m;
         }
     }
 
@@ -242,14 +258,84 @@ namespace OctaBass
         }
     }
 
+    /// <summary>
+    /// Limitador de picos estéreo "brickwall" sin distorsión:
+    ///  - Anticipación = ATAQUE: la ganancia empieza a bajar antes de que llegue el pico y llega
+    ///    exactamente a la necesaria justo en el pico (rampa lineal), así que nunca recorta.
+    ///  - RETENCIÓN: mantiene la ganancia al menos un ciclo de la onda más grave, para que no
+    ///    suba y baje dentro de cada ciclo del bajo (eso es lo que produce distorsión).
+    ///  - LIBERACIÓN: recuperación exponencial al terminar la retención.
+    /// </summary>
+    public sealed class Limiter
+    {
+        const int Size = 1 << 15, M = Size - 1;
+        readonly double[] dl = new double[Size], dr = new double[Size], box = new double[Size];
+        readonly double[] qVal = new double[Size];
+        readonly long[] qIdx = new long[Size];
+        int w = 1, hold;
+        long n, head, tail;
+        double r = 1, sum = 1, rel, ceil = 1;
+        public double MinGain = 1;
+
+        public Limiter() { Reset(); }
+
+        public void Set(double fs, double ceilDb, double attMs, double relMs, double holdMs)
+        {
+            ceil = Math.Pow(10, ceilDb / 20);
+            rel = 1 - Math.Exp(-1.0 / Math.Max(1, relMs * fs / 1000));
+            int nw = Math.Max(1, Math.Min(Size / 4, (int)Math.Round(attMs * fs / 1000)));
+            hold = Math.Max(0, Math.Min(Size / 2, (int)Math.Round(holdMs * fs / 1000)));
+            if (nw != w) { w = nw; Resum(); }
+        }
+
+        void Resum() { sum = 0; for (int i = 1; i <= w; i++) sum += box[(n - i) & M]; }
+
+        public void Reset()
+        {
+            Array.Clear(dl, 0, Size); Array.Clear(dr, 0, Size);
+            for (int i = 0; i < Size; i++) box[i] = 1;
+            r = 1; head = tail = 0; Resum();
+        }
+
+        public void Process(ref double l, ref double rr)
+        {
+            double peak = Math.Max(Math.Abs(l), Math.Abs(rr));
+            double target = peak > ceil ? ceil / peak : 1;
+            // mínimo de la ganancia necesaria en la ventana anticipación + retención
+            while (tail > head && qVal[(tail - 1) & M] >= target) tail--;
+            qVal[tail & M] = target; qIdx[tail & M] = n; tail++;
+            while (qIdx[head & M] <= n - (w + hold + 1)) head++;
+            double held = qVal[head & M];
+            r = held < r ? held : r + (held - r) * rel;
+            // promedio móvil de w muestras = rampa suave que alcanza la ganancia justo en el pico
+            if ((n & 0xFFFF) == 0) Resum();   // evita la deriva numérica de la suma
+            sum += r - box[(n - w) & M];
+            box[n & M] = r;
+            double g = sum / w;
+            if (g < MinGain) MinGain = g;
+
+            dl[n & M] = l; dr[n & M] = rr;
+            long rp = (n - w) & M;
+            double ol = dl[rp] * g, or = dr[rp] * g;
+            n++;
+            // red de seguridad (con la rampa nunca debería actuar)
+            if (ol > ceil) ol = ceil; else if (ol < -ceil) ol = -ceil;
+            if (or > ceil) or = ceil; else if (or < -ceil) or = -ceil;
+            l = ol; rr = or;
+        }
+    }
+
     /// <summary>Parámetros escritos por la interfaz y leídos por el hilo de audio.</summary>
     public sealed class DspParams
     {
         public const int ModePitch = 0, ModeDivider = 1, ModeSynth = 2;
 
         // Filtros del bajo
-        public float BassLpFreq = 70, BassLpSlope = 24;
-        public float BassHpFreq = 12, BassHpSlope = 24;
+        public float BassSweep = 41, BassWide = 58;   // pasa banda 0–tope: centro y ancho (Hz)
+        public float BassMaxHz = 100;                  // frecuencia tope del pasa banda (40–300 Hz)
+        public float VoiceMaxHz = 100;                 // frecuencia tope del pasa altos de voces (50–500 Hz)
+        public float BassLpSlope = 24;                 // pendiente derecha (dB/oct)
+        public float BassHpSlope = 24;                 // pendiente izquierda (dB/oct)
         public float BassGainDb = 0;
         public bool BassOn = true;
         // Generador
@@ -264,20 +350,40 @@ namespace OctaBass
         public float VoiceHpFreq = 40, VoiceHpSlope = 12;
         public float MasterDb = 0;
         public bool Bypass;
+        public bool EqOn = true;          // ecualizador de 32 bandas encendido
+        // Limitador
+        public bool LimOn = true;
+        public float LimCeilDb = -0.3f, LimAttMs = 5, LimRelMs = 250, LimHoldMs = 50;
         public readonly float[] Eq = new float[32];
         public int Version;
 
         public void Touch() { Interlocked.Increment(ref Version); }
 
         public double Ratio { get { return Math.Pow(2, (-12 + FineSemis) / 12.0); } }
+
+        public const float BassMaxMin = 40, BassMaxMax = 300, VoiceMaxMin = 50, VoiceMaxMax = 500;
+
+        public double BassTop { get { return float.IsNaN(BassMaxHz) ? 100 : Math.Max(BassMaxMin, Math.Min(BassMaxMax, BassMaxHz)); } }
+        public double VoiceTop { get { return float.IsNaN(VoiceMaxHz) ? 100 : Math.Max(VoiceMaxMin, Math.Min(VoiceMaxMax, VoiceMaxHz)); } }
+
+        /// <summary>Bordes del pasa banda (0–tope). lo &lt; 1 significa sin pasa altos.</summary>
+        public void BandEdges(out double lo, out double hi)
+        {
+            double top = BassTop;
+            double c = Math.Max(0, Math.Min(top, BassSweep)), w = Math.Max(2, Math.Min(top, BassWide));
+            lo = c - w / 2;
+            hi = Math.Max(10, Math.Min(top, c + w / 2));
+            if (lo < 1) lo = 0;
+            if (hi < lo + 2) hi = lo + 2;
+        }
     }
 
     public sealed class DspProcessor
     {
         public const int Bands = 32;
         public static readonly double[] BandFreqs = MakeBands();
-        const double EqQ = 4.3;      // ~1/3 de octava para 32 bandas en 10 octavas
-        const double Makeup = 1.41;  // +3 dB
+        public const double EqQ = 4.3;      // ~1/3 de octava para 32 bandas en 10 octavas
+        public const double Makeup = 1.41;  // +3 dB
         public static double StabRmsMs = 30, StabSmoothMs = 8;
 
         public readonly DspParams P = new DspParams();
@@ -298,7 +404,10 @@ namespace OctaBass
         double attCoef, relCoef, smoothCoef;
         double envSrc, msSrc, msGen, rmsCoef, stabGain = 1;
 
-        public float InPeak, OutPeak;
+        public float InPeak, OutPeak, PrePeak;
+        public float MinGain = 1;
+        readonly Limiter limiter = new Limiter();
+        bool limOn;
 
         public DspProcessor()
         {
@@ -347,18 +456,21 @@ namespace OctaBass
             rmsCoef = Coef(StabRmsMs);
 
             bassOn = P.BassOn;
-            bassLp.Set(fs, P.BassLpFreq, SlopeToOrder(P.BassLpSlope), false);
-            bassHpOn = P.BassHpFreq >= 1;
-            if (bassHpOn) bassHp.Set(fs, P.BassHpFreq, SlopeToOrder(P.BassHpSlope), true);
+            double lo, hi;
+            P.BandEdges(out lo, out hi);
+            bassLp.Set(fs, hi, SlopeToOrder(P.BassLpSlope), false);
+            bassHpOn = lo >= 1;
+            if (bassHpOn) bassHp.Set(fs, lo, SlopeToOrder(P.BassHpSlope), true);
             bassGain = DbToLin(P.BassGainDb) * Makeup;
 
-            voiceOn = P.VoiceHpFreq >= 1;
+            double vf = Math.Min(P.VoiceTop, P.VoiceHpFreq);
+            voiceOn = vf >= 1;
             int vo = SlopeToOrder(P.VoiceHpSlope);
-            if (voiceOn) { voiceL.Set(fs, P.VoiceHpFreq, vo, true); voiceR.Set(fs, P.VoiceHpFreq, vo, true); }
+            if (voiceOn) { voiceL.Set(fs, vf, vo, true); voiceR.Set(fs, vf, vo, true); }
 
             for (int i = 0; i < Bands; i++)
             {
-                double g = P.Eq[i];
+                double g = P.EqOn ? P.Eq[i] : 0;
                 bool on = Math.Abs(g) > 0.05 && BandFreqs[i] < fs * 0.45;
                 if (on)
                 {
@@ -370,8 +482,13 @@ namespace OctaBass
             }
             master = DbToLin(P.MasterDb);
             bypass = P.Bypass;
+            if (P.LimOn && !limOn) limiter.Reset();
+            limOn = P.LimOn;
+            limiter.Set(fs, Clamp(P.LimCeilDb, -24, 0, d.LimCeilDb), Clamp(P.LimAttMs, 0.5f, 20, d.LimAttMs),
+                        Clamp(P.LimRelMs, 10, 2000, d.LimRelMs), Clamp(P.LimHoldMs, 0, 200, d.LimHoldMs));
         }
 
+        /// <summary>Saturador suave: lineal hasta 0,8 y aplasta los picos hacia 1,0 (distorsión tipo amplificador).</summary>
         static double SoftClip(double x)
         {
             double a = Math.Abs(x);
@@ -416,7 +533,8 @@ namespace OctaBass
         {
             if (applied != P.Version) Update();
             const double dn = 1e-15; // evita números desnormalizados
-            float ip = InPeak, op = OutPeak;
+            float ip = InPeak, op = OutPeak, pp = PrePeak;
+            limiter.MinGain = MinGain;
             for (int i = 0; i < n; i++)
             {
                 double l = L[i], r = R[i];
@@ -447,14 +565,23 @@ namespace OctaBass
                     or = eqR[k].Process(or);
                 }
 
-                ol = SoftClip(ol * master);
-                or = SoftClip(or * master);
+                // pico antes del master (para el ajuste automático sin clipping)
+                double ap = Math.Abs(ol) > Math.Abs(or) ? Math.Abs(ol) : Math.Abs(or);
+                if (ap > pp) pp = (float)ap;
+                ol *= master;
+                or *= master;
+                // Limitador encendido: limpio, sin distorsión.
+                // Apagado: saturador (como la versión original): toda la potencia, con distorsión.
+                if (limOn) limiter.Process(ref ol, ref or);
+                else { ol = SoftClip(ol); or = SoftClip(or); }
                 L[i] = (float)ol; R[i] = (float)or;
                 double ao = Math.Abs(ol) > Math.Abs(or) ? Math.Abs(ol) : Math.Abs(or);
                 if (ao > op) op = (float)ao;
             }
             InPeak = ip;
             OutPeak = bypass ? ip : op;
+            PrePeak = bypass ? ip : pp;
+            MinGain = (float)limiter.MinGain;
         }
     }
 }
