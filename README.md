@@ -1,6 +1,6 @@
 # Nutʒ DSP
 
-Restaurador de bajos para Windows 10 inspirado en los procesadores de car audio: genera una señal de bajos **una octava abajo (−12 semitonos)**, la filtra y la mezcla con el audio original, seguido de un **ecualizador gráfico de 32 bandas**. Procesa todo el audio del sistema, integrado en Windows a través de [Equalizer APO](https://sourceforge.net/projects/equalizerapo/): sin cables virtuales ni cambiar dispositivos.
+Restaurador de bajos para Windows 10 inspirado en los procesadores de car audio: genera una señal de bajos **una octava abajo (−12 semitonos)**, la filtra y la mezcla con el audio original, seguido de un **ecualizador gráfico de 8, 16 o 32 bandas**. Procesa todo el audio del sistema, integrado en Windows a través de [Equalizer APO](https://sourceforge.net/projects/equalizerapo/): sin cables virtuales ni cambiar dispositivos.
 
 ## Uso
 
@@ -12,9 +12,9 @@ Restaurador de bajos para Windows 10 inspirado en los procesadores de car audio:
 
 | Señal | Proceso |
 |---|---|
-| Bajos | mono → generador de subgraves (PITCH con alineación de fase / DIVISOR / SINTE, afinación −12 ±1 st, estabilizador) → pasa banda de 0 a una frecuencia tope configurable de 40–300 Hz (SWEEP/WIDE, pendientes izquierda y derecha −6 a −36 dB/oct) → ganancia −15 a +30 dB |
-| Voces | original estéreo → pasa altos de 0 a una frecuencia tope configurable de 50–500 Hz (−6 a −36 dB/oct) |
-| Salida | suma → EQ 32 bandas (20 Hz–20 kHz, ±12 dB) → master (con ajuste automático sin clipping) → limitador brickwall opcional (anticipación en rampa + retención, sin recorte) |
+| Bajos | mono → generador de subgraves (PITCH con alineación de fase / DIVISOR / SINTE, afinación −12 ±1 st, estabilizador) → filtros de 0 a una frecuencia tope configurable de 40–300 Hz: pasa banda (SWEEP/WIDE) o pasa altos + pasa bajos independientes, pendientes de −6 hasta −100 dB/oct → ganancia −15 a +30 dB |
+| Voces | original estéreo → pasa altos de 0 a una frecuencia tope configurable de 50–500 Hz (−6 hasta −100 dB/oct) |
+| Salida | suma → EQ de 8, 16 o 32 bandas (20 Hz–20 kHz, ±12 dB) → master (con ajuste automático sin clipping) → limitador brickwall opcional (anticipación en rampa + retención, sin recorte) |
 
 ## Arquitectura
 

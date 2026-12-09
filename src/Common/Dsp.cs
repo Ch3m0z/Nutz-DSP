@@ -68,13 +68,15 @@ namespace Nutz
     /// <summary>Filtro Butterworth de orden 1..6 (6..36 dB/oct) en cascada de secciones.</summary>
     public sealed class ButterworthFilter
     {
-        readonly Biquad[] st = { new Biquad(), new Biquad(), new Biquad() };
+        public const int MaxOrder = 17;   // 17 × 6 = 102 dB/oct (pendiente máxima −100)
+        readonly Biquad[] st = MakeStages();
+        static Biquad[] MakeStages() { var a = new Biquad[(MaxOrder + 1) / 2]; for (int i = 0; i < a.Length; i++) a[i] = new Biquad(); return a; }
         int count, order = -1;
 
         public void Set(double fs, double f, int ord, bool highPass)
         {
             if (ord < 1) ord = 1;
-            if (ord > 6) ord = 6;
+            if (ord > MaxOrder) ord = MaxOrder;
             if (f < 1) f = 1;
             if (f > fs * 0.45) f = fs * 0.45;
             int n = 0;
@@ -332,6 +334,9 @@ namespace Nutz
 
         // Filtros del bajo
         public float BassSweep = 41, BassWide = 58;   // pasa banda 0–tope: centro y ancho (Hz)
+        public int BassFilterType = 0;                 // 0 = pasa banda (SWEEP/WIDE), 1 = pasa altos + pasa bajos independientes
+        public float BassHpFreq = 12, BassLpFreq = 70;  // modo independiente
+        public float BassSlopeMax = 36, VoiceSlopeMax = 36; // pendiente máxima de los deslizadores (36–100 dB/oct)
         public float BassMaxHz = 100;                  // frecuencia tope del pasa banda (40–300 Hz)
         public float VoiceMaxHz = 100;                 // frecuencia tope del pasa altos de voces (50–500 Hz)
         public float BassLpSlope = 24;                 // pendiente derecha (dB/oct)
@@ -350,7 +355,8 @@ namespace Nutz
         public float VoiceHpFreq = 40, VoiceHpSlope = 12;
         public float MasterDb = 0;
         public bool Bypass;
-        public bool EqOn = true;          // ecualizador de 32 bandas encendido
+        public bool EqOn = true;
+        public int EqBands = 32;          // número de bandas del ecualizador: 8, 16 o 32          // ecualizador de 32 bandas encendido
         // Limitador
         public bool LimOn = true;
         public float LimCeilDb = -0.3f, LimAttMs = 5, LimRelMs = 250, LimHoldMs = 50;
@@ -361,6 +367,8 @@ namespace Nutz
 
         public double Ratio { get { return Math.Pow(2, (-12 + FineSemis) / 12.0); } }
 
+        public const int FilterBandPass = 0, FilterIndependent = 1;
+        public const float SlopeMaxMin = 36, SlopeMaxMax = 100;
         public const float BassMaxMin = 40, BassMaxMax = 300, VoiceMaxMin = 50, VoiceMaxMax = 500;
 
         public double BassTop { get { return float.IsNaN(BassMaxHz) ? 100 : Math.Max(BassMaxMin, Math.Min(BassMaxMax, BassMaxHz)); } }
@@ -370,6 +378,13 @@ namespace Nutz
         public void BandEdges(out double lo, out double hi)
         {
             double top = BassTop;
+            if (BassFilterType == FilterIndependent)
+            {
+                hi = Math.Max(20, Math.Min(top, BassLpFreq));
+                lo = Math.Max(0, Math.Min(hi - 2, BassHpFreq));
+                if (lo < 1) lo = 0;
+                return;
+            }
             double c = Math.Max(0, Math.Min(top, BassSweep)), w = Math.Max(2, Math.Min(top, BassWide));
             lo = c - w / 2;
             hi = Math.Max(10, Math.Min(top, c + w / 2));
@@ -383,6 +398,29 @@ namespace Nutz
         public const int Bands = 32;
         public static readonly double[] BandFreqs = MakeBands();
         public const double EqQ = 4.3;      // ~1/3 de octava para 32 bandas en 10 octavas
+
+        /// <summary>Número de bandas válido del ecualizador: 8, 16 o 32.</summary>
+        public static int NormBands(int n) { return n == 8 || n == 16 ? n : 32; }
+
+        static readonly double[][] freqsByCount = { MakeFreqs(8), MakeFreqs(16), MakeFreqs(32) };
+        static double[] MakeFreqs(int n)
+        {
+            var f = new double[n];
+            for (int i = 0; i < n; i++) f[i] = 20 * Math.Pow(1000, i / (double)(n - 1));
+            return f;
+        }
+
+        /// <summary>Frecuencias centrales (20 Hz–20 kHz, espaciado logarítmico) para 8, 16 o 32 bandas.</summary>
+        public static double[] Freqs(int n) { n = NormBands(n); return freqsByCount[n == 8 ? 0 : n == 16 ? 1 : 2]; }
+
+        /// <summary>Q de cada campana según la separación entre bandas (32 → 1/3 oct, 16 → 2/3, 8 → 1,4 oct).</summary>
+        public static double QFor(int n)
+        {
+            n = NormBands(n);
+            if (n == 32) return EqQ;
+            double bw = Math.Log(1000, 2) / (n - 1), r = Math.Pow(2, bw);
+            return Math.Sqrt(r) / (r - 1);
+        }
         public const double Makeup = 1.41;  // +3 dB
         public static double StabRmsMs = 30, StabSmoothMs = 8;
 
@@ -398,6 +436,7 @@ namespace Nutz
         readonly ButterworthFilter voiceL = new ButterworthFilter(), voiceR = new ButterworthFilter();
         readonly Biquad[] eqL = new Biquad[Bands], eqR = new Biquad[Bands];
         readonly bool[] eqOn = new bool[Bands];
+        int eqCount = 32;
         bool bassOn, bassHpOn, voiceOn, bypass;
         int mode;
         double bassGain, master, ratio = 0.5, detectHz = 250, stabAmount;
@@ -421,7 +460,7 @@ namespace Nutz
             return f;
         }
 
-        static int SlopeToOrder(float db) { return Math.Max(1, Math.Min(6, (int)Math.Round(db / 6))); }
+        public static int SlopeToOrder(float db) { return Math.Max(1, Math.Min(ButterworthFilter.MaxOrder, (int)Math.Round(db / 6))); }
         static double DbToLin(double db) { return Math.Pow(10, db / 20); }
         double Coef(double ms) { return 1 - Math.Exp(-1.0 / Math.Max(1, ms * fs / 1000)); }
 
@@ -468,15 +507,19 @@ namespace Nutz
             int vo = SlopeToOrder(P.VoiceHpSlope);
             if (voiceOn) { voiceL.Set(fs, vf, vo, true); voiceR.Set(fs, vf, vo, true); }
 
+            int nb = NormBands(P.EqBands);
+            double[] bf = Freqs(nb);
+            double eqQ = QFor(nb);
+            if (nb != eqCount) { for (int i = 0; i < Bands; i++) { eqL[i].Reset(); eqR[i].Reset(); } eqCount = nb; }
             for (int i = 0; i < Bands; i++)
             {
-                double g = P.EqOn ? P.Eq[i] : 0;
-                bool on = Math.Abs(g) > 0.05 && BandFreqs[i] < fs * 0.45;
+                double g = P.EqOn && i < nb ? P.Eq[i] : 0;
+                bool on = Math.Abs(g) > 0.05 && i < nb && bf[i] < fs * 0.45;
                 if (on)
                 {
                     if (!eqOn[i]) { eqL[i].Reset(); eqR[i].Reset(); }
-                    eqL[i].SetPeak(fs, BandFreqs[i], EqQ, g);
-                    eqR[i].SetPeak(fs, BandFreqs[i], EqQ, g);
+                    eqL[i].SetPeak(fs, bf[i], eqQ, g);
+                    eqR[i].SetPeak(fs, bf[i], eqQ, g);
                 }
                 eqOn[i] = on;
             }
@@ -557,7 +600,7 @@ namespace Nutz
                 double ol = (voiceOn ? voiceL.Process(l + dn) : l) + b;
                 double or = (voiceOn ? voiceR.Process(r + dn) : r) + b;
 
-                // 3) Ecualizador de 32 bandas sobre la mezcla
+                // 3) Ecualizador (8, 16 o 32 bandas) sobre la mezcla
                 for (int k = 0; k < Bands; k++)
                 {
                     if (!eqOn[k]) continue;

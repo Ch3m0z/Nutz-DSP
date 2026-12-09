@@ -28,6 +28,8 @@ namespace Nutz
         const int OSweep = 212, OWide = 216, OLimOn = 220, OLimCeil = 224, OLimAtt = 228, OLimRel = 232, OLimHold = 236;
         // v4: retención del limitador (antes anticipación) y frecuencias tope de los filtros
         const int OBassMax = 240, OVoiceMax = 244, OEqOff = 248; // EqOff: 0 = EQ encendido
+        // v4b: tipo de filtro del bajo, filtros independientes y pendientes máximas
+        const int OBassType = 296, OBassHpF2 = 300, OBassLpF2 = 304, OBassSlopeMax = 308, OVoiceSlopeMax = 312, OEqBands = 316;
         const int OInPeak = 256, OOutPeak = 260, OBeat = 264, ORate = 268, OChannels = 272, OPrePeak = 276, OMinGain = 280;
 
         public static readonly string Dir =
@@ -136,6 +138,13 @@ namespace Nutz
                     P.LimAttMs = F(OLimAtt); P.LimRelMs = F(OLimRel); P.LimHoldMs = F(OLimHold);
                     P.BassMaxHz = F(OBassMax); P.VoiceMaxHz = F(OVoiceMax);
                     P.EqOn = *(int*)(p + OEqOff) == 0;
+                    P.BassFilterType = *(int*)(p + OBassType) == 1 ? 1 : 0;
+                    P.EqBands = DspProcessor.NormBands(*(int*)(p + OEqBands));   // 0 (estado anterior) → 32
+                    float lp2 = F(OBassLpF2);
+                    if (lp2 >= 20) { P.BassLpFreq = lp2; P.BassHpFreq = F(OBassHpF2); }
+                    else { double lo, hi; P.BandEdges(out lo, out hi); P.BassLpFreq = (float)Math.Max(20, hi); P.BassHpFreq = (float)lo; }
+                    P.BassSlopeMax = Math.Max(DspParams.SlopeMaxMin, Math.Min(DspParams.SlopeMaxMax, F(OBassSlopeMax)));
+                    P.VoiceSlopeMax = Math.Max(DspParams.SlopeMaxMin, Math.Min(DspParams.SlopeMaxMax, F(OVoiceSlopeMax)));
                 }
                 // v3: tiempos del limitador anterior → valores por defecto del nuevo limitador
             }
@@ -176,6 +185,8 @@ namespace Nutz
             F(OLimAtt, P.LimAttMs); F(OLimRel, P.LimRelMs); F(OLimHold, P.LimHoldMs);
             F(OBassMax, P.BassMaxHz); F(OVoiceMax, P.VoiceMaxHz);
             *(int*)(p + OEqOff) = P.EqOn ? 0 : 1;
+            *(int*)(p + OBassType) = P.BassFilterType; *(int*)(p + OEqBands) = DspProcessor.NormBands(P.EqBands); F(OBassHpF2, P.BassHpFreq); F(OBassLpF2, P.BassLpFreq);
+            F(OBassSlopeMax, P.BassSlopeMax); F(OVoiceSlopeMax, P.VoiceSlopeMax);
             F(OGain, P.BassGainDb); *(int*)(p + OBassOn) = P.BassOn ? 1 : 0;
             F(OVHpF, P.VoiceHpFreq); F(OVHpS, P.VoiceHpSlope);
             F(OMaster, P.MasterDb); *(int*)(p + OBypass) = P.Bypass ? 1 : 0;

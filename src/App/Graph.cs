@@ -35,6 +35,7 @@ namespace Nutz
         {
             v = Math.Max(Min, Math.Min(Max, v));
             if (Step > 0) v = Min + (float)Math.Round((v - Min) / Step) * Step;
+            v = Math.Max(Min, Math.Min(Max, v));   // el máximo (p. ej. 100) puede no ser múltiplo del paso
             if (Math.Abs(v - value) < 1e-5f) return;
             value = v;
             Invalidate();
@@ -53,6 +54,16 @@ namespace Nutz
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left && e.Y >= Height - ValueH && e.Clicks == 1)
+            {
+                // pendientes: se acepta "-48", "48" o "48 dB"
+                ValueEntry.Begin(this, new RectangleF(-6, Height - ValueH - 2, Width + 12, ValueH + 4), Format(value), Accent, t =>
+                {
+                    var v = ValueEntry.Parse(t, Min);
+                    if (v.HasValue) Set(Math.Abs(v.Value));
+                });
+                return;
+            }
             if (e.Button == MouseButtons.Left) { dragging = true; Capture = true; FromY(e.Y); }
         }
         protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); if (dragging) FromY(e.Y); }
@@ -73,11 +84,11 @@ namespace Nutz
                 g.DrawString(Title, Theme.Font(Math.Max(9, Height * 0.07f), true), b, new RectangleF(-20, 0, Width + 40, TitleH), Theme.Center);
 
             // marcas de cada paso
-            int steps = (int)Math.Round((Max - Min) / Step);
+            int steps = Math.Max(1, (int)Math.Round((Max - Min) / Step));
             using (var p = new Pen(Theme.A(Theme.Dim, 110), 1))
                 for (int i = 0; i <= steps; i++)
                 {
-                    float yy = tr.Bottom - tr.Height * i / steps;
+                    float yy = tr.Bottom - tr.Height * Math.Min(1f, i * Step / (Max - Min));
                     g.DrawLine(p, tr.X - 9, yy, tr.X - 4, yy);
                     g.DrawLine(p, tr.Right + 4, yy, tr.Right + 9, yy);
                 }
@@ -127,7 +138,7 @@ namespace Nutz
             Cursor = Cursors.Cross;
         }
 
-        static int Order(float db) { return Math.Max(1, Math.Min(6, (int)Math.Round(db / 6))); }
+        static int Order(float db) { return DspProcessor.SlopeToOrder(db); }
 
         /// <summary>Recalcula las curvas a partir de los parámetros actuales.</summary>
         public void Recompute()
@@ -143,10 +154,13 @@ namespace Nutz
             bool vOn = vf >= 1;
             if (vOn) vhp.Set(Fs, vf, Order(P.VoiceHpSlope), true);
             bool[] on = new bool[peaks.Length];
+            int nb = DspProcessor.NormBands(P.EqBands);
+            double[] bf = DspProcessor.Freqs(nb);
+            double q = DspProcessor.QFor(nb);
             for (int k = 0; k < peaks.Length; k++)
             {
-                on[k] = P.EqOn && Math.Abs(P.Eq[k]) > 0.05;
-                if (on[k]) peaks[k].SetPeak(Fs, DspProcessor.BandFreqs[k], DspProcessor.EqQ, P.Eq[k]);
+                on[k] = P.EqOn && k < nb && Math.Abs(P.Eq[k]) > 0.05;
+                if (on[k]) peaks[k].SetPeak(Fs, bf[k], q, P.Eq[k]);
             }
             double bg = Math.Pow(10, P.BassGainDb / 20) * DspProcessor.Makeup;
             double master = Math.Pow(10, P.MasterDb / 20);
@@ -308,10 +322,10 @@ namespace Nutz
         }
     }
 
-    /// <summary>Ventana emergente para elegir la frecuencia tope de un filtro.</summary>
+    /// <summary>Ventana emergente de configuración de un filtro: frecuencia tope y pendiente máxima.</summary>
     public class TopForm : Form
     {
-        public readonly Knob Freq;
+        public readonly Knob Freq, Slope;
         public event EventHandler Changed;
 
         public TopForm(string title, string section, float min, float max, float def, string tip, Color accent)
@@ -322,17 +336,25 @@ namespace Nutz
             FormBorderStyle = FormBorderStyle.FixedToolWindow;
             StartPosition = FormStartPosition.CenterParent;
             ShowInTaskbar = false;
-            ClientSize = new Size(300, 240);
+            ClientSize = new Size(380, 240);
             DoubleBuffered = true;
-            var sec = new Section { Title = section, Accent = accent, Bounds = new Rectangle(10, 10, 280, 220) };
+            var sec = new Section { Title = section, Accent = accent, Bounds = new Rectangle(10, 10, 360, 220) };
             Controls.Add(sec);
+            EventHandler fire = (s, e) => { var h = Changed; if (h != null) h(this, EventArgs.Empty); };
             Freq = new Knob { Title = "FRECUENCIA TOPE", Min = min, Max = max, Step = 5, Default = def, Accent = accent,
-                             Format = v => v.ToString("0") + " Hz" };
+                              Format = v => v.ToString("0") + " Hz" };
             Freq.Value = def;
-            Freq.ValueChanged += (s, e) => { var h = Changed; if (h != null) h(this, EventArgs.Empty); };
-            new ToolTip().SetToolTip(Freq, tip);
-            Freq.SetBounds(70, 44, 140, 166);
+            Freq.ValueChanged += fire;
+            new ToolTip().SetToolTip(Freq, tip + "\nClic en el número para escribirlo.");
+            Slope = new Knob { Title = "PENDIENTE MÁX.", Min = DspParams.SlopeMaxMin, Max = DspParams.SlopeMaxMax, Step = 2, Default = 36,
+                               Accent = accent, Format = v => "-" + v.ToString("0") + " dB/oct" };
+            Slope.Value = 36;
+            Slope.ValueChanged += fire;
+            new ToolTip().SetToolTip(Slope, "Pendiente más pronunciada que permiten los deslizadores (36 a 100 dB/oct).\nClic en el número para escribirla.");
+            Freq.SetBounds(20, 44, 150, 166);
+            Slope.SetBounds(190, 44, 150, 166);
             sec.Controls.Add(Freq);
+            sec.Controls.Add(Slope);
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)

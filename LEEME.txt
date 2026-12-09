@@ -49,16 +49,25 @@ GENERADOR DE SUBGRAVES (modos)
   ESTABILIZADOR      0–100 %: iguala el nivel del sub al del bajo original y rellena caídas.
   ATAQUE/LIBERACIÓN  DIVISOR y SINTE: rapidez con que el sub sigue y suelta cada golpe.
 
-BAJOS · PASA BANDA (0–100 Hz)
------------------------------
-  SWEEP      Centro de la banda (0–100 Hz): mueve toda la banda del sub.
-  WIDE       Ancho de la banda en Hz. Ej.: SWEEP 41 + WIDE 58 = banda de 12 a 70 Hz.
-  PEND. IZQ. / PEND. DER.  Deslizadores verticales: pendiente de cada lado (-6 a -36 dB/oct).
+BAJOS · FILTROS
+---------------
+  TIPO DE FILTRO
+    PASA BANDA      SWEEP = centro de la banda, WIDE = ancho en Hz.
+                    Ej.: SWEEP 41 + WIDE 58 = banda de 12 a 70 Hz.
+    INDEPENDIENTES  PASA ALTOS (0 = apagado, llega como máximo hasta el pasa bajos para
+                    que no se solapen) y PASA BAJOS (de 20 Hz hasta la frecuencia tope).
+  PEND. IZQ./DER.  Deslizadores verticales: pendiente de cada lado (en INDEPENDIENTES:
+             del pasa altos y del pasa bajos).
   GANANCIA   -15 a +30 dB.
-  El título de la sección muestra la banda resultante. Voces: pasa altos 0–100 Hz.
-  ⚙ (bajos)  Frecuencia tope del pasa banda (40–300 Hz, por defecto 100): SWEEP y WIDE
-             trabajan de 0 hasta ese tope.
-  ⚙ (voces)  Frecuencia tope del pasa altos de voces (50–500 Hz, por defecto 100).
+  El título de la sección muestra la banda resultante.
+  ⚙ (bajos)  FRECUENCIA TOPE de los filtros (40–300 Hz) y PENDIENTE MÁX. de los
+             deslizadores (36 a 100 dB/oct).
+
+VOCES
+-----
+  PASA ALTOS 0 hasta la frecuencia tope (0 = apagado).
+  PENDIENTE  Deslizador vertical.
+  ⚙ (voces)  FRECUENCIA TOPE (50–500 Hz) y PENDIENTE MÁX. (36 a 100 dB/oct).
 
 MASTER
 ------
@@ -88,8 +97,13 @@ CONTROLES
              sección; clic derecho sobre una perilla cambia solo esa perilla.
   Perillas:  arrastra arriba/abajo (Shift = ajuste fino), rueda del ratón,
              doble clic = valor por defecto.
+  Teclado:   clic sobre el número de cualquier perilla o deslizador (o sobre el valor de
+             una banda del EQ) para escribir el valor: Enter aplica, Esc cancela.
+             Acepta coma o punto y unidades ("45 Hz", "-48", "off").
   EQ:        arrastra, rueda del ratón, doble clic o clic derecho = 0 dB.
              El botón ON/OFF del EQ lo enciende o apaga sin perder los valores.
+             Botones 8 / 16 / 32: número de bandas. Al cambiar, la curva actual se adapta
+             a las nuevas bandas (cuantas menos bandas, más anchas son).
   Presets:   se guardan en %APPDATA%\NutzDSP\Presets (*.nzp). Los presets antiguos
              (.obp, pasa bajos/pasa altos) también se cargan.
   La ventana se puede maximizar o redimensionar; todo se adapta al tamaño.

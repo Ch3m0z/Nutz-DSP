@@ -83,6 +83,62 @@ namespace Nutz
         }
     }
 
+    /// <summary>
+    /// Caja de texto flotante para escribir un valor con el teclado (Enter = aplicar, Esc = cancelar).
+    /// Acepta coma o punto decimal y unidades ("45 Hz", "-6dB", "off").
+    /// </summary>
+    public static class ValueEntry
+    {
+        public static float? Parse(string s, float offValue)
+        {
+            if (s == null) return null;
+            s = s.Trim().ToLowerInvariant();
+            if (s == "off" || s == "apagado") return offValue;
+            var sb = new System.Text.StringBuilder();
+            foreach (char ch in s)
+                if (char.IsDigit(ch) || ch == '-' || ch == '+' || ch == '.' || ch == ',') sb.Append(ch == ',' ? '.' : ch);
+            float v;
+            if (!float.TryParse(sb.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v)) return null;
+            if (s.EndsWith("k") || s.EndsWith("khz")) v *= 1000;
+            return v;
+        }
+
+        /// <summary>Muestra la caja sobre el área indicada del control; commit recibe el texto escrito.</summary>
+        public static void Begin(Control host, RectangleF area, string text, Color accent, Action<string> commit)
+        {
+            var parent = host.Parent;
+            if (parent == null) return;
+            int w = Math.Max(64, (int)area.Width), h = Math.Max(22, (int)area.Height);
+            var p = parent.PointToClient(host.PointToScreen(new Point((int)(area.X + area.Width / 2 - w / 2), (int)(area.Y + area.Height / 2 - h / 2))));
+            var tb = new TextBox
+            {
+                Text = text, BorderStyle = BorderStyle.FixedSingle, BackColor = Color.FromArgb(10, 12, 11), ForeColor = accent,
+                Font = Theme.Font(Math.Max(11, h * 0.55f), true), TextAlign = HorizontalAlignment.Center
+            };
+            tb.SetBounds(Math.Max(0, Math.Min(parent.ClientSize.Width - w, p.X)), p.Y, w, h);
+            bool done = false;
+            Action<bool> finish = ok =>
+            {
+                if (done) return;
+                done = true;
+                string t = tb.Text;
+                parent.Controls.Remove(tb);
+                tb.Dispose();
+                if (ok) commit(t);
+            };
+            tb.KeyDown += (s, e) =>
+            {
+                if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; finish(true); }
+                else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; finish(false); }
+            };
+            tb.LostFocus += (s, e) => finish(true);
+            parent.Controls.Add(tb);
+            tb.BringToFront();
+            tb.Focus();
+            tb.SelectAll();
+        }
+    }
+
     /// <summary>Perilla de cristal: arrastrar arriba/abajo (Shift = fino), rueda, doble clic = valor por defecto.</summary>
     public class Knob : NeonControl
     {
@@ -123,6 +179,7 @@ namespace Nutz
         {
             base.OnMouseDown(e);
             if (e.Button != MouseButtons.Left) return;
+            if (e.Y >= Height - Height * 0.17f && e.Clicks == 1) { BeginEntry(); return; }   // clic en el número: escribir el valor
             dragging = true; lastY = e.Y; dragValue = value; Capture = true; Focus();
         }
 
@@ -140,6 +197,19 @@ namespace Nutz
         protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); dragging = false; Capture = false; }
         protected override void OnMouseWheel(MouseEventArgs e) { base.OnMouseWheel(e); SetValue(value + Math.Sign(e.Delta) * Step); }
         protected override void OnDoubleClick(EventArgs e) { base.OnDoubleClick(e); SetValue(Default); }
+
+        /// <summary>Convierte el texto escrito en valor (por defecto: número; "off" = mínimo).</summary>
+        public Func<string, float?> Parse;
+
+        public void BeginEntry()
+        {
+            float valueH = Height * 0.17f;
+            ValueEntry.Begin(this, new RectangleF(4, Height - valueH - 2, Width - 8, valueH + 4), Format(value), Accent, t =>
+            {
+                var v = Parse != null ? Parse(t) : ValueEntry.Parse(t, Min);
+                if (v.HasValue) SetValue(v.Value);
+            });
+        }
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -233,6 +303,9 @@ namespace Nutz
 
         public HSlider() { Cursor = Cursors.SizeWE; Size = new Size(300, 56); }
 
+        /// <summary>Convierte el texto escrito en valor (por defecto: número).</summary>
+        public Func<string, float?> Parse;
+
         public float Value { get { return value; } set { SetValue(value); } }
 
         void SetValue(float v)
@@ -254,6 +327,16 @@ namespace Nutz
         {
             base.OnMouseDown(e);
             if (e.Button != MouseButtons.Left) return;
+            float fsz = Math.Max(10, Height * 0.2f);
+            if (e.Y < fsz * 1.6f && e.X > Width / 2 && e.Clicks == 1)
+            {
+                ValueEntry.Begin(this, new RectangleF(Width - 150, 0, 142, fsz * 1.6f), Format(value), Accent, t =>
+                {
+                    var v = Parse != null ? Parse(t) : ValueEntry.Parse(t, Min);
+                    if (v.HasValue) SetValue(v.Value);
+                });
+                return;
+            }
             dragging = true; Capture = true; lastX = e.X; Focus();
             // clic fuera del tirador: saltar a esa posición
             var tr = Track;
@@ -434,6 +517,15 @@ namespace Nutz
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left && e.Y < LabelH && e.Clicks == 1)
+            {
+                ValueEntry.Begin(this, new RectangleF(-14, 0, Width + 28, LabelH + 6), value.ToString("0.#"), Accent, t =>
+                {
+                    var v = ValueEntry.Parse(t, 0);
+                    if (v.HasValue) Set(v.Value);
+                });
+                return;
+            }
             if (e.Button == MouseButtons.Left) { dragging = true; Capture = true; FromY(e.Y); }
             else if (e.Button == MouseButtons.Right) Set(0);
         }
