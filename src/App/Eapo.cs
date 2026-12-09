@@ -53,6 +53,12 @@ namespace Nutz
             }
         }
 
+        /// <summary>
+        /// Shim del plugin según la arquitectura de Windows: el motor de audio (y Equalizer APO) es de
+        /// 64 bits en Windows de 64 bits y de 32 bits en Windows de 32 bits. Se instala siempre como NutzVST.dll.
+        /// </summary>
+        static string ShimFile { get { return Environment.Is64BitOperatingSystem ? "NutzVST.dll" : "NutzVST32.dll"; } }
+
         static string PluginSource { get { return Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "plugin"); } }
 
         /// <summary>Copia el plugin a la carpeta de Equalizer APO y lo añade a config.txt.</summary>
@@ -60,9 +66,9 @@ namespace Nutz
         {
             string cfg = ConfigDir;
             if (cfg == null) throw new InvalidOperationException("Equalizer APO no está instalado.");
-            string vst = Path.Combine(PluginSource, "NutzVST.dll"), core = Path.Combine(PluginSource, "NutzCore.dll");
+            string vst = Path.Combine(PluginSource, ShimFile), core = Path.Combine(PluginSource, "NutzCore.dll");
             if (!File.Exists(vst) || !File.Exists(core))
-                throw new FileNotFoundException("Falta la carpeta 'plugin' junto a NutzDSP.exe (NutzVST.dll y NutzCore.dll).");
+                throw new FileNotFoundException("Falta la carpeta 'plugin' junto a NutzDSP.exe (" + ShimFile + " y NutzCore.dll).");
 
             // Carpeta por versión: un DLL cargado por el motor de audio no se puede sobrescribir.
             string hash = Hash(vst, core);
@@ -109,7 +115,7 @@ namespace Nutz
         {
             try
             {
-                string vst = Path.Combine(PluginSource, "NutzVST.dll"), core = Path.Combine(PluginSource, "NutzCore.dll");
+                string vst = Path.Combine(PluginSource, ShimFile), core = Path.Combine(PluginSource, "NutzCore.dll");
                 if (!File.Exists(vst) || !File.Exists(core)) return false;
                 string inc = File.ReadAllText(Path.Combine(ConfigDir, IncludeFile));
                 return inc.IndexOf(Hash(vst, core), StringComparison.OrdinalIgnoreCase) < 0;

@@ -18,7 +18,8 @@ Restaurador de bajos para Windows 10 inspirado en los procesadores de car audio:
 
 ## Arquitectura
 
-- `src/Plugin` — plugin VST 2.4 cargado por Equalizer APO dentro de `audiodg.exe`. `VstShim.il` exporta `VSTPluginMain`; el hilo de tiempo real llama a un pequeño stub en código máquina x64 que delega el bloque a un hilo de procesado .NET con prioridad MMCSS "Pro Audio".
+- `src/Plugin` — plugin VST 2.4 cargado por Equalizer APO dentro de `audiodg.exe`. `VstShim.il` exporta `VSTPluginMain`; el hilo de tiempo real llama a un pequeño stub en código máquina (x64 o x86) que delega el bloque a un hilo de procesado .NET con prioridad MMCSS "Pro Audio".
+- Funciona en Windows 10 de 64 bits (`plugin\NutzVST.dll`) y de 32 bits (`plugin\NutzVST32.dll`); el núcleo `NutzCore.dll` es AnyCPU y la app instala el shim que corresponde.
 - `src/Common` — DSP (pitch shifter, Butterworth, EQ) y memoria compartida (`C:\ProgramData\NutzDSP\state.bin`) entre la interfaz y el plugin.
 - `src/App` — interfaz WinForms (perillas de cristal, redimensionable).
 

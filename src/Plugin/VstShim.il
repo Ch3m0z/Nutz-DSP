@@ -1,14 +1,15 @@
 // Shim nativo del plugin: exporta VSTPluginMain (lo que busca Equalizer APO) y delega en
 // NutzCore.dll, cargado desde la misma carpeta. {STAMP} se reemplaza en cada compilación
 // para que una versión nueva pueda cargarse sin reiniciar el servicio de audio.
+// {CORFLAGS} y {VT} dependen de la arquitectura: x64 (0x0, int64) o x86 (0x2 = 32BITREQUIRED, int32).
 
 .assembly extern mscorlib { .publickeytoken = (B7 7A 5C 56 19 34 E0 89) .ver 4:0:0:0 }
 .assembly NutzVST_{STAMP} { .ver 2:0:0:0 }
 .module NutzVST.dll
-.corflags 0x00000000
+.corflags {CORFLAGS}
 
-.vtfixup [1] int64 fromunmanaged at VT_01
-.data VT_01 = int64(0)
+.vtfixup [1] {VT} fromunmanaged at VT_01
+.data VT_01 = {VT}(0)
 
 .class public abstract sealed auto ansi NutzShim extends [mscorlib]System.Object
 {

@@ -13,7 +13,7 @@ namespace Nutz
     /// cargue el procesador dentro del motor de audio de Windows (audiodg.exe).
     ///
     /// El hilo de tiempo real del motor de audio no puede entrar al runtime de .NET, así que
-    /// processReplacing es una pequeña función en código máquina x64 (generada en memoria):
+    /// processReplacing es una pequeña función en código máquina x64 o x86 (generada en memoria):
     /// copia la entrada a la salida (respaldo), despierta un hilo de procesado .NET con prioridad
     /// "Pro Audio" y espera a que termine. Ninguna excepción puede escapar hacia código nativo.
     /// </summary>
@@ -30,7 +30,16 @@ namespace Nutz
         static readonly SetParameterProc setParameter = SetParameter;
         static readonly GetParameterProc getParameter = GetParameter;
 
-        const int EffectSize = 192;
+        // Distribución de la estructura AEffect de VST 2.4 según el tamaño de puntero
+        // (x64: 192 bytes, dispatcher en 8, object en 96, processReplacing en 120;
+        //  x86: 144 bytes, dispatcher en 4, object en 64, processReplacing en 80).
+        static readonly int Ptr = IntPtr.Size;
+        static int Align(int o) { return (o + Ptr - 1) / Ptr * Ptr; }
+        static readonly int ODispatcher = Ptr, OProcess = 2 * Ptr, OSetParam = 3 * Ptr, OGetParam = 4 * Ptr,
+            ONumPrograms = 5 * Ptr, ONumParams = 5 * Ptr + 4, ONumInputs = 5 * Ptr + 8, ONumOutputs = 5 * Ptr + 12, OFlags = 5 * Ptr + 16,
+            OResvd1 = Align(5 * Ptr + 20), OInitialDelay = OResvd1 + 2 * Ptr, OIoRatio = OInitialDelay + 12,
+            OObject = Align(OInitialDelay + 16), OUniqueId = OObject + 2 * Ptr, OVersion = OObject + 2 * Ptr + 4,
+            OProcessReplacing = Align(OObject + 2 * Ptr + 8), EffectSize = OProcessReplacing + 2 * Ptr + 56;
         const int kEffectMagic = 0x56737450; // 'VstP'
         const int effFlagsCanReplacing = 1 << 4;
         const int effOpen = 0, effClose = 1, effSetSampleRate = 10, effSetBlockSize = 11, effMainsChanged = 12,
@@ -46,21 +55,21 @@ namespace Nutz
                 byte* e = (byte*)Marshal.AllocHGlobal(EffectSize);
                 for (int i = 0; i < EffectSize; i++) e[i] = 0;
                 *(int*)(e + 0) = kEffectMagic;
-                *(IntPtr*)(e + 8) = Marshal.GetFunctionPointerForDelegate(dispatcher);
-                *(IntPtr*)(e + 16) = inst.NativeProcess;   // process (obsoleto)
-                *(IntPtr*)(e + 24) = Marshal.GetFunctionPointerForDelegate(setParameter);
-                *(IntPtr*)(e + 32) = Marshal.GetFunctionPointerForDelegate(getParameter);
-                *(int*)(e + 40) = 1;    // numPrograms
-                *(int*)(e + 44) = 0;    // numParams
-                *(int*)(e + 48) = 2;    // numInputs
-                *(int*)(e + 52) = 2;    // numOutputs
-                *(int*)(e + 56) = effFlagsCanReplacing;
-                *(float*)(e + 92) = 1f; // ioRatio
-                *(IntPtr*)(e + 96) = GCHandle.ToIntPtr(GCHandle.Alloc(inst)); // object
-                *(int*)(e + 112) = 0x4F634273; // 'OcBs'
-                *(int*)(e + 116) = 2000;
-                *(IntPtr*)(e + 120) = inst.NativeProcess;  // processReplacing
-                SharedState.Log("Plugin creado (CLR " + Environment.Version + ")");
+                *(IntPtr*)(e + ODispatcher) = Marshal.GetFunctionPointerForDelegate(dispatcher);
+                *(IntPtr*)(e + OProcess) = inst.NativeProcess;   // process (obsoleto)
+                *(IntPtr*)(e + OSetParam) = Marshal.GetFunctionPointerForDelegate(setParameter);
+                *(IntPtr*)(e + OGetParam) = Marshal.GetFunctionPointerForDelegate(getParameter);
+                *(int*)(e + ONumPrograms) = 1;
+                *(int*)(e + ONumParams) = 0;
+                *(int*)(e + ONumInputs) = 2;
+                *(int*)(e + ONumOutputs) = 2;
+                *(int*)(e + OFlags) = effFlagsCanReplacing;
+                *(float*)(e + OIoRatio) = 1f;
+                *(IntPtr*)(e + OObject) = GCHandle.ToIntPtr(GCHandle.Alloc(inst));
+                *(int*)(e + OUniqueId) = 0x4F634273; // 'OcBs'
+                *(int*)(e + OVersion) = 2000;
+                *(IntPtr*)(e + OProcessReplacing) = inst.NativeProcess;
+                SharedState.Log("Plugin creado (CLR " + Environment.Version + ", " + (Ptr == 8 ? "64" : "32") + " bits)");
                 return (IntPtr)e;
             }
             catch (Exception ex) { SharedState.Log("Error al crear: " + ex); return IntPtr.Zero; }
@@ -68,7 +77,7 @@ namespace Nutz
 
         static Instance Get(IntPtr effect)
         {
-            IntPtr h = *(IntPtr*)((byte*)effect + 96);
+            IntPtr h = *(IntPtr*)((byte*)effect + OObject);
             return h == IntPtr.Zero ? null : (Instance)GCHandle.FromIntPtr(h).Target;
         }
 
@@ -81,8 +90,8 @@ namespace Nutz
                     case effOpen: return IntPtr.Zero;
                     case effClose:
                         {
-                            IntPtr h = *(IntPtr*)((byte*)effect + 96);
-                            *(IntPtr*)((byte*)effect + 96) = IntPtr.Zero;
+                            IntPtr h = *(IntPtr*)((byte*)effect + OObject);
+                            *(IntPtr*)((byte*)effect + OObject) = IntPtr.Zero;
                             if (h != IntPtr.Zero)
                             {
                                 var gh = GCHandle.FromIntPtr(h);
@@ -146,6 +155,45 @@ namespace Nutz
         const int CIns = 0, COuts = 8, CFrames = 16, CReq = 24, CDone = 32, CSetEvent = 40, CWait = 48,
                   CTimeout = 56, CResetEvent = 64, CMove = 72, CtrlSize = 128;
 
+        // Versión de 32 bits (x86). processReplacing es cdecl con los argumentos en la pila;
+        // las funciones de kernel32 son stdcall (limpian la pila ellas mismas).
+        static readonly byte[] StubTemplate32 =
+        {
+            0x53,                               // push ebx
+            0x56,                               // push esi
+            0x57,                               // push edi
+            0xBB, 0,0,0,0,                      // mov ebx, ctrl          (imm32 en offset 4)
+            0x8B, 0x74, 0x24, 0x14,             // mov esi, [esp+20]      ; inputs
+            0x8B, 0x7C, 0x24, 0x18,             // mov edi, [esp+24]      ; outputs
+            0x8B, 0x44, 0x24, 0x1C,             // mov eax, [esp+28]      ; frames
+            0x89, 0x33,                         // mov [ebx], esi
+            0x89, 0x7B, 0x08,                   // mov [ebx+8], edi
+            0x89, 0x43, 0x10,                   // mov [ebx+16], eax
+            0xC1, 0xE0, 0x02,                   // shl eax, 2
+            0x50,                               // push eax               ; bytes
+            0xFF, 0x36,                         // push [esi]             ; in[0]
+            0xFF, 0x37,                         // push [edi]             ; out[0]
+            0xFF, 0x53, 0x48,                   // call [ebx+72]          ; RtlMoveMemory
+            0x8B, 0x43, 0x10,                   // mov eax, [ebx+16]
+            0xC1, 0xE0, 0x02,                   // shl eax, 2
+            0x50,                               // push eax
+            0xFF, 0x76, 0x04,                   // push [esi+4]           ; in[1]
+            0xFF, 0x77, 0x04,                   // push [edi+4]           ; out[1]
+            0xFF, 0x53, 0x48,                   // call [ebx+72]          ; RtlMoveMemory
+            0xFF, 0x73, 0x20,                   // push [ebx+32]
+            0xFF, 0x53, 0x40,                   // call [ebx+64]          ; ResetEvent(done)
+            0xFF, 0x73, 0x18,                   // push [ebx+24]
+            0xFF, 0x53, 0x28,                   // call [ebx+40]          ; SetEvent(req)
+            0xFF, 0x73, 0x38,                   // push [ebx+56]          ; timeout
+            0xFF, 0x73, 0x20,                   // push [ebx+32]          ; done
+            0xFF, 0x53, 0x30,                   // call [ebx+48]          ; WaitForSingleObject
+            0x5F,                               // pop edi
+            0x5E,                               // pop esi
+            0x5B,                               // pop ebx
+            0xC3                                // ret
+        };
+
+        // Versión de 64 bits (x64, convención de Windows: rcx, rdx, r8, r9)
         static readonly byte[] StubTemplate =
         {
             0x53,                               // push rbx
@@ -220,9 +268,18 @@ namespace Nutz
             // Stub nativo en memoria ejecutable
             code = VirtualAlloc(IntPtr.Zero, (IntPtr)4096, 0x3000 /*COMMIT|RESERVE*/, 0x04 /*RW*/);
             if (code == IntPtr.Zero) throw new Exception("VirtualAlloc falló");
-            byte[] stub = (byte[])StubTemplate.Clone();
+            byte[] stub;
             long cp = (long)ctrl;
-            for (int i = 0; i < 8; i++) stub[9 + i] = (byte)(cp >> (8 * i));
+            if (IntPtr.Size == 8)
+            {
+                stub = (byte[])StubTemplate.Clone();
+                for (int i = 0; i < 8; i++) stub[9 + i] = (byte)(cp >> (8 * i));
+            }
+            else
+            {
+                stub = (byte[])StubTemplate32.Clone();
+                for (int i = 0; i < 4; i++) stub[4 + i] = (byte)(cp >> (8 * i));
+            }
             Marshal.Copy(stub, 0, code, stub.Length);
             uint old;
             if (!VirtualProtect(code, (IntPtr)4096, 0x20 /*EXECUTE_READ*/, out old)) throw new Exception("VirtualProtect falló");

@@ -135,3 +135,10 @@ COMPILAR DESDE EL CÓDIGO
   Ejecuta build.cmd. Solo usa herramientas incluidas en Windows (.NET Framework 4:
   csc.exe e ilasm.exe). Código en src\ (Common = DSP compartido, Plugin = plugin VST,
   App = interfaz). Al abrir la app nueva, el plugin instalado se actualiza solo.
+
+WINDOWS DE 32 O 64 BITS
+-----------------------
+  Funciona en ambos. La carpeta "plugin" trae NutzVST.dll (64 bits), NutzVST32.dll
+  (32 bits) y NutzCore.dll (común); al activar, la app instala la versión que
+  corresponde a tu Windows. Necesitas Equalizer APO de la misma arquitectura (su
+  instalador oficial ya elige la correcta).
