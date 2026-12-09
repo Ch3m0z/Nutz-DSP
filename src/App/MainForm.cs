@@ -10,30 +10,41 @@ using System.Windows.Forms;
 
 namespace Nutz
 {
-    public class MainForm : Form
+    public partial class MainForm : Form
     {
         const string AppName = "Nutʒ DSP";
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
         static readonly string AppDataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "NutzDSP");
         static readonly string PresetDir = Path.Combine(AppDataDir, "Presets");
         static readonly string UiFile = Path.Combine(AppDataDir, "ui.ini");
+        static readonly string VizFile = Path.Combine(AppDataDir, "viz.ini");
 
         readonly DspParams P = new DspParams();
         SharedState shared;
         bool loading;
 
-        NeonButton btnActivate, btnBypass, btnBassOn, btnSave, btnLoad, btnReset, btnFlat, btnAlign, btnEqOn;
+        NeonButton btnActivate, btnBypass, btnSave, btnLoad, btnReset, btnFlat, btnAlign, btnEqOn;
         NeonButton[] btnBands;
         static readonly int[] BandChoices = { 8, 16, 32 };
         NeonButton btnAntiClip, btnLimiter, btnLimSettings;
         Label lblGr;
+        Led ledClip;                     // foquito "!" de clipping junto a AJUSTAR SIN CLIPPING
+        int clipUntil;
+        Color clipColor = Theme.Red;
+        SpectrumView spectrum;           // visualizador de 32 bandas
+        VizForm vizForm;
+        NeonButton btnCurves, btnViz, btnVizCfg;
+        Timer vizTimer;
+        readonly float[] vizBuf = new float[32];
+        int vizLastTick, vizLastBeat;
+        bool vizMode;
         LimiterForm limForm;
-        TopForm bassTopForm, voiceTopForm;
-        NeonButton btnBassTop, btnVoiceTop;
-        VSlider vSlopeL, vSlopeR, vVHpS;
-        Knob kBassHp, kBassLp;
-        NeonButton btnTypeBand, btnTypeIndep;
-        Label lblType;
+        TopForm voiceTopForm;
+        NeonButton btnVoiceTop, btnGenCfg;
+        VSlider vVHpS;
+        BandUi subUi, gravesUi;          // CONTROL DE SUBGRAVES y CONTROL DE GRAVES
+        Form genForm;                    // ventana ⚙ del generador
+        Section secGenCfg;
         ResponseGraph graph;
         Section secGraph;
         readonly float[] peakHistory = new float[250];   // ~10 s de picos antes del master (cada 40 ms)
@@ -43,9 +54,11 @@ namespace Nutz
         NeonButton[] modeButtons;
         Label lblStatus, lblHint;
         LevelMeter meterIn, meterOut;
-        Section secGen, secBass, secVoice, secMaster, secEq;
-        Knob kSweep, kWide, kGain, kVHpF, kMaster, kGrain, kDetect, kStab, kAtt, kRel;
-        HSlider sFine;
+        Section secGen, secVoice, secMaster, secEq;
+        Knob kVHpF, kMaster, kGrain, kDetect, kStab, kAtt, kRel;
+        VSlider sFine;
+        // matriz 2×2 de modos: ORIGINAL, DIVISOR / SINTE, PITCH
+        static readonly int[] ButtonModes = { DspParams.ModeOriginal, DspParams.ModeDivider, DspParams.ModeSynth, DspParams.ModePitch };
         readonly EqSlider[] eq = new EqSlider[DspProcessor.Bands];
         readonly Dictionary<Section, ColorSwatch> swatches = new Dictionary<Section, ColorSwatch>();
         readonly Dictionary<string, Color> uiColors = new Dictionary<string, Color>();
@@ -80,6 +93,7 @@ namespace Nutz
                 MessageBox.Show("No se pudo abrir " + SharedState.FilePath + ":\n" + ex.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             LoadFromShared();
+            LoadVizSettings();
 
             // Si el plugin instalado es de una versión anterior, actualizarlo en silencio.
             try { if (Eapo.Active && Eapo.NeedsUpdate()) Eapo.Activate(); } catch (Exception) { }
@@ -162,17 +176,18 @@ namespace Nutz
         {
             secGen = AddSection("gen", "GENERADOR DE SUBGRAVES", Theme.Lime);
 
-            string[] names = { "PITCH", "DIVISOR", "SINTE" };
+            string[] names = { "ORIGINAL", "DIVISOR", "SINTE", "PITCH" };
             string[] modeTips =
             {
-                "Pitch shift: baja una octava todo el contenido de graves (lo más natural, conserva el timbre).",
+                "Original: sin generador. La señal original va directa a CONTROL DE GRAVES\n(se activa CONTROL DE GRAVES y se desactiva CONTROL DE SUBGRAVES).",
                 "Divisor de octava estilo analógico: muy estable, sonido más 'sintético'.",
-                "Sintetizador: detecta la nota del bajo y genera una senoidal pura. El sub más limpio y profundo."
+                "Sintetizador: detecta la nota del bajo y genera una senoidal pura. El sub más limpio y profundo.",
+                "Pitch shift: baja una octava todo el contenido de graves (lo más natural, conserva el timbre)."
             };
-            modeButtons = new NeonButton[3];
-            for (int i = 0; i < 3; i++)
+            modeButtons = new NeonButton[4];
+            for (int i = 0; i < 4; i++)
             {
-                int mode = i;
+                int mode = ButtonModes[i];
                 var b = new NeonButton { Text = names[i], Accent = secGen.Accent, FontPx = 13 };
                 b.Click += (s, e) => SetMode(mode);
                 tips.SetToolTip(b, modeTips[i]);
@@ -180,74 +195,68 @@ namespace Nutz
                 modeButtons[i] = b;
             }
 
-            sFine = new HSlider
+            sFine = new VSlider
             {
-                Name = "fine", Title = "AFINACIÓN DEL SUB", Min = -1, Max = 1, Step = 0.01f, WheelStep = 0.05f, Default = 0, Accent = secGen.Accent,
-                Format = v => (-12 + v).ToString("0.00") + " st  ·  ×" + Math.Pow(2, (-12 + v) / 12.0).ToString("0.000"),
+                Name = "fine", Title = "AFINACIÓN", Min = -1, Max = 1, Step = 0.01f, WheelStep = 0.05f, Default = 0, Accent = secGen.Accent,
+                Format = v => (-12 + v).ToString("0.00") + " st",
                 // se escribe en semitonos: "-12.5" (absoluto) o "-0.5" (ajuste fino)
-                Parse = t => { var x = ValueEntry.Parse(t.Split('·')[0], -1); if (!x.HasValue) return null; return Math.Abs(x.Value) > 2 ? x.Value + 12 : x.Value; }
+                Parse = t => { var x = ValueEntry.Parse(t, -1); if (!x.HasValue) return null; return Math.Abs(x.Value) > 2 ? x.Value + 12 : x.Value; }
             };
+            sFine.Value = 0;
             sFine.ValueChanged += (s, e) => ParamsChanged();
             sFine.MouseUp += (s, e) => { if (e.Button == MouseButtons.Right) PickKnobColor(sFine); };
-            tips.SetToolTip(sFine, "Ajuste fino ±1 semitono alrededor de la octava (-12). Shift = más fino, doble clic = -12 exacto.");
+            tips.SetToolTip(sFine, "Afinación del sub: -12 semitonos ±1 (PITCH y SINTE).\nArrastra · rueda · clic en el número = escribir · doble clic = -12 exacto.");
             secGen.Controls.Add(sFine);
+
+            kDetect = AddKnob(secGen, "detect", "DETECCIÓN", 80, 400, 5, 250, Hz,
+                "Límite superior de los graves que se analizan para generar el sub.");
+
+            btnGenCfg = new NeonButton { Text = "⚙", Accent = secGen.Accent, FontPx = 15 };
+            btnGenCfg.Click += (s, e) => ShowPopup(genForm);
+            tips.SetToolTip(btnGenCfg, "Configuración del generador: grano, estabilizador, ataque, liberación y alinear fase");
+            secGen.Controls.Add(btnGenCfg);
+
+            // ventana emergente con el resto de controles del generador
+            genForm = new Form
+            {
+                Text = "Generador de subgraves — configuración", BackColor = Theme.Back, ForeColor = Theme.Text,
+                FormBorderStyle = FormBorderStyle.FixedToolWindow, StartPosition = FormStartPosition.CenterParent,
+                ShowInTaskbar = false, ClientSize = new Size(600, 250)
+            };
+            genForm.FormClosing += (s, e) => { if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; genForm.Hide(); } };
+            secGenCfg = new Section { Title = "GENERADOR · CONFIGURACIÓN", Accent = secGen.Accent, Name = "gencfg", Bounds = new Rectangle(10, 10, 580, 230) };
+            genForm.Controls.Add(secGenCfg);
 
             btnAlign = new NeonButton { Text = "ALINEAR FASE", Accent = secGen.Accent, Toggle = true, Checked = true, FontPx = 12 };
             btnAlign.Click += (s, e) => ParamsChanged();
             tips.SetToolTip(btnAlign, "Solo PITCH: alinea la onda de cada grano con el anterior para que no se cancelen (elimina el vaivén).");
-            secGen.Controls.Add(btnAlign);
+            secGenCfg.Controls.Add(btnAlign);
+            btnAlign.SetBounds(580 - 160, 4, 150, 30);
 
-            kGrain = AddKnob(secGen, "grain", "GRANO", 20, 150, 1, 70, Ms,
+            kGrain = AddKnob(secGenCfg, "grain", "GRANO", 20, 150, 1, 70, Ms,
                 "Solo PITCH: duración de cada grano. Más largo = más suave en notas graves; más corto = sigue mejor los golpes.");
-            kDetect = AddKnob(secGen, "detect", "DETECCIÓN", 80, 400, 5, 250, Hz,
-                "Límite superior de los graves que se analizan para generar el sub.");
-            kStab = AddKnob(secGen, "stab", "ESTABILIZADOR", 0, 100, 1, 50, v => v.ToString("0") + " %",
+            kStab = AddKnob(secGenCfg, "stab", "ESTABILIZADOR", 0, 100, 1, 50, v => v.ToString("0") + " %",
                 "Mantiene el nivel del sub igual al del bajo original y rellena caídas de volumen.");
-            kAtt = AddKnob(secGen, "attack", "ATAQUE", 1, 100, 1, 10, Ms,
+            kAtt = AddKnob(secGenCfg, "attack", "ATAQUE", 1, 100, 1, 10, Ms,
                 "DIVISOR y SINTE: rapidez con que el sub sigue la entrada de cada golpe.");
-            kRel = AddKnob(secGen, "release", "LIBERACIÓN", 20, 1000, 5, 150, Ms,
+            kRel = AddKnob(secGenCfg, "release", "LIBERACIÓN", 20, 1000, 5, 150, Ms,
                 "DIVISOR y SINTE: cuánto tarda el sub en desvanecerse tras cada golpe.");
+            Knob[] gk = { kGrain, kStab, kAtt, kRel };
+            for (int i = 0; i < gk.Length; i++) gk[i].SetBounds(14 + i * 140, 44, 130, 176);
         }
 
         void BuildSections()
         {
-            secBass = AddSection("bass", "BAJOS  ·  PASA BANDA", Theme.Green);
-            kSweep = AddKnob(secBass, "sweep", "SWEEP", 0, 100, 1, 41, Hz, "Centro del pasa banda (0–100 Hz): mueve toda la banda del sub.");
-            kWide = AddKnob(secBass, "wide", "WIDE", 4, 100, 1, 58, Hz, "Ancho del pasa banda en Hz.\nEstrecho = sub concentrado en una zona; ancho = cubre más notas.");
-            vSlopeL = AddVSlider(secBass, "slopeL", "PEND. IZQ.", "Pendiente del lado izquierdo (graves) del pasa banda.");
-            vSlopeR = AddVSlider(secBass, "slopeR", "PEND. DER.", "Pendiente del lado derecho (agudos) del pasa banda.");
-            // modo independiente: pasa altos (0 hasta el pasa bajos) y pasa bajos (20 Hz hasta el tope)
-            kBassHp = AddKnob(secBass, "bhpf", "PASA ALTOS", 0, 70, 1, 12, v => v < 1 ? "OFF" : Hz(v), "Pasa altos del sub (0 = apagado). Llega como máximo hasta el pasa bajos.");
-            kBassLp = AddKnob(secBass, "blpf", "PASA BAJOS", 20, 100, 1, 70, Hz, "Pasa bajos del sub (desde 20 Hz hasta la frecuencia tope).");
-            kBassLp.ValueChanged += (s, e) => UpdateHpRange();
-            lblType = new Label { Text = "TIPO DE FILTRO", AutoSize = false, BackColor = Color.Transparent, ForeColor = Theme.Dim,
-                                  Font = Theme.Font(11, true), TextAlign = ContentAlignment.MiddleLeft };
-            btnTypeBand = new NeonButton { Text = "PASA BANDA", Accent = secBass.Accent, Toggle = true, Checked = true, FontPx = 11 };
-            btnTypeIndep = new NeonButton { Text = "INDEPENDIENTES", Accent = secBass.Accent, Toggle = true, FontPx = 11 };
-            btnTypeBand.Click += (s, e) => SetBassType(DspParams.FilterBandPass);
-            btnTypeIndep.Click += (s, e) => SetBassType(DspParams.FilterIndependent);
-            tips.SetToolTip(btnTypeBand, "Pasa banda: SWEEP (centro) y WIDE (ancho).");
-            tips.SetToolTip(btnTypeIndep, "Independientes: pasa altos y pasa bajos por separado.");
-            secBass.Controls.AddRange(new Control[] { lblType, btnTypeBand, btnTypeIndep });
-            UpdateBassTypeUi();
-            kGain = AddKnob(secBass, "gain", "GANANCIA", -15, 30, 0.5f, 0, Db, "Nivel del sub generado (hasta +30 dB).");
-            btnBassOn = new NeonButton { Text = "ON", Accent = secBass.Accent, Toggle = true, Checked = true, FontPx = 12 };
-            btnBassOn.Click += (s, e) => { btnBassOn.Text = btnBassOn.Checked ? "ON" : "OFF"; ParamsChanged(); };
-            secBass.Controls.Add(btnBassOn);
-            bassTopForm = new TopForm("Filtros del bajo — configuración", "BAJOS · CONFIGURACIÓN", DspParams.BassMaxMin, DspParams.BassMaxMax, 100,
-                "Frecuencia más alta a la que pueden llegar los filtros del bajo\n(SWEEP/WIDE o el pasa bajos independiente).", secBass.Accent);
-            bassTopForm.Changed += (s, e) => { ApplyRanges(); ParamsChanged(); };
-            btnBassTop = new NeonButton { Text = "⚙", Accent = secBass.Accent, FontPx = 15 };
-            btnBassTop.Click += (s, e) => ShowPopup(bassTopForm);
-            tips.SetToolTip(btnBassTop, "Configuración: frecuencia tope y pendiente máxima");
-            secBass.Controls.Add(btnBassTop);
+            subUi = new BandUi(this, "bass", "", "CONTROL DE SUBGRAVES", Theme.Green, "del sub");
+            gravesUi = new BandUi(this, "graves", "g.", "CONTROL DE GRAVES", Theme.Amber, "de los graves");
 
             secVoice = AddSection("voice", "VOCES  ·  ORIGINAL", Theme.Aqua);
             kVHpF = AddKnob(secVoice, "vhpf", "PASA ALTOS", 0, 100, 1, 40, v => v < 1 ? "OFF" : Hz(v), "Pasa altos de la señal original (0 = apagado).");
+            kVHpF.Reverse = true;
             vVHpS = AddVSlider(secVoice, "vhps", "PENDIENTE", "Pendiente del pasa altos de voces.", 12);
             voiceTopForm = new TopForm("Voces — configuración", "VOCES · CONFIGURACIÓN", DspParams.VoiceMaxMin, DspParams.VoiceMaxMax, 100,
                 "Frecuencia más alta a la que puede llegar el pasa altos de voces.\nLa perilla PASA ALTOS trabaja de 0 hasta este tope.", secVoice.Accent);
-            voiceTopForm.Changed += (s, e) => { ApplyRanges(); ParamsChanged(); };
+            voiceTopForm.Changed += (s, e) => { ApplyVoiceRanges(); ParamsChanged(); };
             btnVoiceTop = new NeonButton { Text = "⚙", Accent = secVoice.Accent, FontPx = 15 };
             btnVoiceTop.Click += (s, e) => ShowPopup(voiceTopForm);
             tips.SetToolTip(btnVoiceTop, "Configuración: frecuencia tope y pendiente máxima");
@@ -264,6 +273,12 @@ namespace Nutz
             btnLimSettings = new NeonButton { Text = "⚙", Accent = secMaster.Accent, FontPx = 15 };
             btnLimSettings.Click += (s, e) => ShowPopup(limForm);
             tips.SetToolTip(btnLimSettings, "Ajustes del limitador");
+            ledClip = new Led { Label = "!" };
+            tips.SetToolTip(ledClip, "Clipping: se enciende cuando la señal pasa del límite.\n" +
+                "Rojo = hay distorsión (limitador apagado: el saturador está recortando).\n" +
+                "Ámbar = la señal pasa de 0 dBFS pero el limitador encendido la contiene (sin distorsión).\n" +
+                "Usa AJUSTAR SIN CLIPPING para corregirlo.");
+            secMaster.Controls.Add(ledClip);
             lblGr = new Label { AutoSize = false, BackColor = Color.Transparent, ForeColor = Theme.Dim, Font = Theme.Font(11.5f, true), TextAlign = ContentAlignment.MiddleLeft };
             secMaster.Controls.AddRange(new Control[] { btnAntiClip, btnLimiter, btnLimSettings, lblGr });
 
@@ -274,50 +289,14 @@ namespace Nutz
 
         void ShowPopup(Form f) { if (!f.Visible) f.Show(this); f.Activate(); }
 
-        /// <summary>Ajusta el rango de las perillas de filtros a la frecuencia tope elegida.</summary>
-        void ApplyRanges()
+        /// <summary>Ajusta el rango de voces a su frecuencia tope y pendiente máxima.</summary>
+        void ApplyVoiceRanges()
         {
-            float bt = bassTopForm.Freq.Value, vt = voiceTopForm.Freq.Value;
-            float sw = kSweep.Value, wd = kWide.Value, vh = kVHpF.Value;
-            kSweep.Max = bt; kWide.Max = bt; kVHpF.Max = vt;
-            kSweep.Value = Math.Min(sw, bt); kWide.Value = Math.Min(wd, bt); kVHpF.Value = Math.Min(vh, vt);
-            float lp = kBassLp.Value;
-            kBassLp.Max = bt; kBassLp.Value = Math.Min(lp, bt);
-            UpdateHpRange();
-            float bs = bassTopForm.Slope.Value, vs = voiceTopForm.Slope.Value;
-            foreach (var v in new[] { vSlopeL, vSlopeR }) { float x = v.Value; v.Max = bs; v.Value = Math.Min(x, bs); v.Invalidate(); }
+            float vt = voiceTopForm.Freq.Value, vs = voiceTopForm.Slope.Value;
+            float vh = kVHpF.Value;
+            kVHpF.Max = vt; kVHpF.Value = Math.Min(vh, vt); kVHpF.Invalidate();
             { float x = vVHpS.Value; vVHpS.Max = vs; vVHpS.Value = Math.Min(x, vs); vVHpS.Invalidate(); }
-            kSweep.Invalidate(); kWide.Invalidate(); kVHpF.Invalidate(); kBassLp.Invalidate();
-            tips.SetToolTip(kSweep, "Centro del pasa banda (0–" + bt.ToString("0") + " Hz): mueve toda la banda del sub.");
             tips.SetToolTip(kVHpF, "Pasa altos de la señal original (0–" + vt.ToString("0") + " Hz, 0 = apagado).");
-        }
-
-        /// <summary>El pasa altos independiente nunca pasa del pasa bajos (no se solapan).</summary>
-        void UpdateHpRange()
-        {
-            float hp = kBassHp.Value;
-            kBassHp.Max = Math.Max(1, kBassLp.Value - 2);
-            kBassHp.Value = Math.Min(hp, kBassHp.Max);
-            kBassHp.Invalidate();
-        }
-
-        void SetBassType(int type)
-        {
-            P.BassFilterType = type;
-            UpdateBassTypeUi();
-            ParamsChanged();
-        }
-
-        void UpdateBassTypeUi()
-        {
-            bool band = P.BassFilterType != DspParams.FilterIndependent;
-            btnTypeBand.Checked = band; btnTypeIndep.Checked = !band;
-            btnTypeBand.Invalidate(); btnTypeIndep.Invalidate();
-            kSweep.Visible = kWide.Visible = band;
-            kBassHp.Visible = kBassLp.Visible = !band;
-            vSlopeL.Title = band ? "PEND. IZQ." : "PEND. P.ALTOS";
-            vSlopeR.Title = band ? "PEND. DER." : "PEND. P.BAJOS";
-            vSlopeL.Invalidate(); vSlopeR.Invalidate();
         }
 
         VSlider AddVSlider(Section sec, string id, string title, string tip, float def = 24)
@@ -333,9 +312,25 @@ namespace Nutz
 
         void BuildEq()
         {
-            secGraph = AddSection("graph", "RESPUESTA  ·  CURVAS", Theme.Lime);
+            secGraph = AddSection("graph", "RESPUESTA", Theme.Lime);
             graph = new ResponseGraph { Params = P };
             secGraph.Controls.Add(graph);
+            spectrum = new SpectrumView { Accent = secGraph.Accent, Visible = false };
+            secGraph.Controls.Add(spectrum);
+            btnCurves = new NeonButton { Text = "CURVAS", Accent = secGraph.Accent, Toggle = true, Checked = true, FontPx = 11.5f };
+            btnViz = new NeonButton { Text = "VISUALIZADOR", Accent = secGraph.Accent, Toggle = true, FontPx = 11.5f };
+            btnCurves.Click += (s, e) => SetVizMode(false);
+            btnViz.Click += (s, e) => SetVizMode(true);
+            tips.SetToolTip(btnCurves, "Curvas de respuesta: bajos, voces, EQ y resultado.");
+            tips.SetToolTip(btnViz, "Visualizador de 32 bandas de la música que está sonando, en tiempo real.");
+            btnVizCfg = new NeonButton { Text = "⚙", Accent = secGraph.Accent, FontPx = 15, Visible = false };
+            btnVizCfg.Click += (s, e) => ShowPopup(vizForm);
+            tips.SetToolTip(btnVizCfg, "Movimiento de las barras: subida, caída, rango, ganancia y picos");
+            secGraph.Controls.AddRange(new Control[] { btnCurves, btnViz, btnVizCfg });
+            vizForm = new VizForm(secGraph.Accent);
+            vizForm.Changed += (s, e) => { ApplyVizSettings(); SaveVizSettings(); };
+            vizTimer = new Timer { Interval = 16 };
+            vizTimer.Tick += (s, e) => UpdateSpectrum();
 
             secEq = AddSection("eq", "ECUALIZADOR  ·  32 BANDAS", Theme.Green);
             for (int i = 0; i < eq.Length; i++)
@@ -368,6 +363,90 @@ namespace Nutz
                 secEq.Controls.Add(b);
             }
             UpdateEqBandsUi();
+        }
+
+        // ------------------------------------------------------------------ visualizador
+
+        void SetVizMode(bool on)
+        {
+            vizMode = on;
+            spectrum.Visible = on;
+            graph.Visible = !on;
+            btnCurves.Checked = !on; btnViz.Checked = on;
+            btnCurves.Invalidate(); btnViz.Invalidate();
+            btnVizCfg.Visible = on;
+            vizLastTick = Environment.TickCount;
+            vizTimer.Enabled = on;
+            ParamsChanged();          // avisa al plugin para que calcule (o deje de calcular) el espectro
+            SaveVizSettings();
+        }
+
+        void UpdateSpectrum()
+        {
+            int now = Environment.TickCount;
+            double dt = Math.Max(1, Math.Min(100, now - vizLastTick));
+            vizLastTick = now;
+            bool live = shared != null && now - lastBeatTick < 1500;
+            if (live)
+            {
+                int beat = shared.Heartbeat;
+                if (beat == vizLastBeat) return;        // aún no hay bloque nuevo: mantener
+                vizLastBeat = beat;
+                shared.TakeSpectrum(vizBuf);
+            }
+            else Array.Clear(vizBuf, 0, vizBuf.Length);
+            spectrum.Push(vizBuf, dt);
+        }
+
+        void ApplyVizSettings()
+        {
+            spectrum.RiseMs = vizForm.Rise.Value;
+            spectrum.FallDbPerSec = vizForm.Fall.Value;
+            spectrum.RangeDb = vizForm.Range.Value;
+            spectrum.GainDb = vizForm.Gain.Value;
+            spectrum.Peaks = vizForm.PeaksBtn.Checked;
+            spectrum.Invalidate();
+        }
+
+        void SaveVizSettings()
+        {
+            try
+            {
+                Directory.CreateDirectory(AppDataDir);
+                File.WriteAllLines(VizFile, new[]
+                {
+                    "mode=" + (vizMode ? 1 : 0), "rise=" + vizForm.Rise.Value.ToString(Inv), "fall=" + vizForm.Fall.Value.ToString(Inv),
+                    "range=" + vizForm.Range.Value.ToString(Inv), "gain=" + vizForm.Gain.Value.ToString(Inv), "peaks=" + (vizForm.PeaksBtn.Checked ? 1 : 0)
+                });
+            }
+            catch (Exception) { }
+        }
+
+        void LoadVizSettings()
+        {
+            bool mode = false;
+            try
+            {
+                if (File.Exists(VizFile))
+                    foreach (var line in File.ReadAllLines(VizFile))
+                    {
+                        int i = line.IndexOf('=');
+                        float v;
+                        if (i <= 0 || !float.TryParse(line.Substring(i + 1), NumberStyles.Float, Inv, out v)) continue;
+                        switch (line.Substring(0, i))
+                        {
+                            case "mode": mode = v != 0; break;
+                            case "rise": vizForm.Rise.Value = v; break;
+                            case "fall": vizForm.Fall.Value = v; break;
+                            case "range": vizForm.Range.Value = v; break;
+                            case "gain": vizForm.Gain.Value = v; break;
+                            case "peaks": vizForm.PeaksBtn.Checked = v != 0; break;
+                        }
+                    }
+            }
+            catch (Exception) { }
+            ApplyVizSettings();
+            SetVizMode(mode);
         }
 
         int EqCount { get { return DspProcessor.NormBands(P.EqBands); } }
@@ -414,7 +493,8 @@ namespace Nutz
                 eq[i].Invalidate();
             }
             for (int i = 0; i < btnBands.Length; i++) { btnBands[i].Checked = BandChoices[i] == n; btnBands[i].Invalidate(); }
-            secEq.Title = "ECUALIZADOR  ·  " + n + " BANDAS";
+            // con poco ancho, título corto para no tapar los botones
+            secEq.Title = (secEq.Width > 0 && secEq.Width < 580 ? "EQ  ·  " : "ECUALIZADOR  ·  ") + n + " BANDAS";
             secEq.Invalidate();
             tips.SetToolTip(btnEqOn, "Enciende o apaga el ecualizador de " + n + " bandas\n(los valores de las bandas se conservan).");
         }
@@ -425,7 +505,10 @@ namespace Nutz
         {
             sec.Accent = c;
             swatches[sec].Color = c;
-            foreach (Control ctl in sec.Controls)
+            var secs = sec == secGen && secGenCfg != null ? new Control[] { sec, secGenCfg } : new Control[] { sec };
+            if (sec == secGen && secGenCfg != null) { secGenCfg.Accent = c; secGenCfg.Invalidate(); }
+            foreach (Control ctlSec in secs)
+            foreach (Control ctl in ctlSec.Controls)
             {
                 var k = ctl as Knob; if (k != null) { k.Accent = c; uiColors.Remove("knob." + k.Name); k.Invalidate(); }
                 var h = ctl as HSlider; if (h != null) { h.Accent = c; uiColors.Remove("knob." + h.Name); h.Invalidate(); }
@@ -436,15 +519,18 @@ namespace Nutz
             sec.Invalidate();
             if (graph != null)
             {
-                if (sec == secBass) graph.BassColor = c;
+                if (subUi != null && gravesUi != null && sec == (P.Mode == DspParams.ModeOriginal ? gravesUi.Sec : subUi.Sec)) graph.BassColor = c;
                 else if (sec == secVoice) graph.VoiceColor = c;
                 else if (sec == secEq) graph.EqColor = c;
                 else if (sec == secGraph) graph.TotalColor = c;
                 graph.Invalidate();
             }
-            if (sec == secBass && bassTopForm != null) { bassTopForm.Freq.Accent = c; bassTopForm.Freq.Invalidate(); }
-            if (sec == secVoice && voiceTopForm != null) { voiceTopForm.Freq.Accent = c; voiceTopForm.Freq.Invalidate(); }
-            if (sec == secMaster && limForm != null) foreach (var k in new[] { limForm.Ceil, limForm.Attack, limForm.Release, limForm.Hold }) { k.Accent = c; k.Invalidate(); }
+            if (subUi != null && sec == subUi.Sec) subUi.SetAccent(c);
+            if (gravesUi != null && sec == gravesUi.Sec) gravesUi.SetAccent(c);
+            if (sec == secVoice && voiceTopForm != null) voiceTopForm.SetAccent(c);
+            if (sec == secGraph && spectrum != null) { spectrum.Accent = c; spectrum.Invalidate(); if (vizForm != null) vizForm.SetAccent(c); }
+            if (sec == secMaster && limForm != null) limForm.SetAccent(c);
+            if (sec == secGen && secGenCfg != null) PopupColors.Apply(secGenCfg, c);
             uiColors["section." + sec.Name] = c;
             if (save) SaveUiColors();
         }
@@ -490,7 +576,7 @@ namespace Nutz
                     if (!int.TryParse(line.Substring(i + 1).Trim().TrimStart('#'), NumberStyles.HexNumber, Inv, out rgb)) continue;
                     var c = Color.FromArgb(255, Color.FromArgb(rgb));
                     string id = line.Substring(5, i - 5).Trim();
-                    foreach (var sec in swatches.Keys)
+                    foreach (var sec in swatches.Keys.Concat(new[] { secGenCfg }))
                     {
                         var ctl = sec.Controls[id];
                         var k = ctl as Knob; if (k != null) k.Accent = c;
@@ -548,86 +634,74 @@ namespace Nutz
             lblHint.SetBounds(m + logoW, 46, Math.Max(50, right - m - logoW), 44);
 
             int avail = H - topH - m;
-            int genH = Clamp((int)(avail * 0.27), 150, 230);
-            int rowH = Clamp((int)(avail * 0.33), 170, 300);
+            int row1H = Clamp((int)(avail * 0.30), 170, 280);
+            int row2H = Clamp((int)(avail * 0.35), 190, 320);
             int y = topH;
+            int availW = W - 2 * m - 2 * gap;
 
-            // --- Generador ---
-            secGen.SetBounds(m, y, W - 2 * m, genH);
-            int leftW = Math.Min(420, (int)(secGen.Width * 0.34));
-            int bw = (leftW - 12 - 2 * 6) / 3;
-            for (int i = 0; i < 3; i++) modeButtons[i].SetBounds(12 + i * (bw + 6), 40, bw, 34);
-            sFine.SetBounds(6, 80, leftW, Math.Max(52, genH - 88));
-            Knob[] gk = { kGrain, kDetect, kStab, kAtt, kRel };
-            int gkh = genH - 44, gkw = Math.Min((int)(gkh * 0.82), (secGen.Width - leftW - 30) / gk.Length);
-            float slot = (secGen.Width - leftW - 24) / (float)gk.Length;
-            for (int i = 0; i < gk.Length; i++)
-                gk[i].SetBounds(leftW + 16 + (int)(i * slot + (slot - gkw) / 2), 38, gkw, gkh);
-            btnAlign.SetBounds(secGen.Width - 36 - 150, 4, 144, 30);
-            y += genH + gap;
-
-            // --- Bajos / voces / master ---
-            int knobH = rowH - 48;
+            // --- Fila 1: generador (izquierda) · voces · master (derecha) ---
+            int knobH = row1H - 48;
             int knobW = (int)(knobH * 0.8);
             int sliderW = Math.Max(54, (int)(knobW * 0.62));
-            int masterExtra = 210;
-            int availW = W - 2 * m - 2 * gap;
-            int need = 6 * knobW + 2 * sliderW + masterExtra + 72;
-            if (need > availW)
-            {
-                knobW = (availW - masterExtra - 72 - 2 * sliderW) / 6;
-                knobH = Math.Min(knobH, (int)(knobW * 1.3));
-                need = 6 * knobW + 2 * sliderW + masterExtra + 72;
-            }
-            int spare = availW - need;
-            int bassW = 3 * knobW + 2 * sliderW + 24 + spare * 5 / 9;
-            int voiceW = 2 * knobW + 24 + spare * 2 / 9;
-            int masterW = availW - bassW - voiceW;
-            secBass.SetBounds(m, y, bassW, rowH);
-            secVoice.SetBounds(m + bassW + gap, y, voiceW, rowH);
-            secMaster.SetBounds(m + bassW + voiceW + 2 * gap, y, masterW, rowH);
+            int mbw = 100;   // ancho de los botones de modo
+            Func<int, int> genWf = kw => 12 + 2 * mbw + 6 + 22 + sliderW + 16 + kw + 16;
+            Func<int, int> voiceWf = kw => Math.Max(kw + sliderW + 48, 250);   // cabe el título "VOCES · ORIGINAL" y su ⚙
+            Func<int, int> masterMin = kw => kw + 250;
+            while (genWf(knobW) + voiceWf(knobW) + masterMin(knobW) > availW && knobW > 70) knobW -= 4;
+            knobH = Math.Min(knobH, (int)(knobW * 1.3));
+            int genW = genWf(knobW), voiceW = voiceWf(knobW);
+            int spare1 = availW - genW - voiceW - masterMin(knobW);
+            genW += spare1 / 4; voiceW += spare1 / 4;
+            int masterW = availW - genW - voiceW;
+            secGen.SetBounds(m, y, genW, row1H);
+            secVoice.SetBounds(m + genW + gap, y, voiceW, row1H);
+            secMaster.SetBounds(m + genW + voiceW + 2 * gap, y, masterW, row1H);
+            int ky = 40 + (row1H - 40 - knobH) / 2;
 
-            // bajos: SWEEP, WIDE, pendiente izq., pendiente der., GANANCIA
-            // fila del selector de tipo de filtro
-            lblType.SetBounds(14, 38, 110, 24);
-            btnTypeBand.SetBounds(124, 38, 104, 24);
-            btnTypeIndep.SetBounds(232, 38, 124, 24);
-            int bkH = Math.Min(knobH, rowH - 70);
-            Control[] bassCtl = { kSweep, kWide, vSlopeL, vSlopeR, kGain };
-            // las perillas reciben su ancho completo; los dos deslizadores van juntos como pareja
-            int inner = bassW - 16, pairGap = 6;
-            int bk = Math.Min(knobW, (inner - 2 * sliderW - pairGap - 4 * 8) / 3);   // nunca se solapan
-            int[] bwid = { bk, bk, sliderW, sliderW, bk };
-            float space = Math.Max(4, (inner - 3 * bk - 2 * sliderW - pairGap) / 5f);
-            int ky = 40 + (rowH - 40 - knobH) / 2;
-            float bxp = 8 + space;
-            int bky = 64 + (rowH - 64 - bkH) / 2;
-            for (int i = 0; i < 5; i++)
+            // generador: matriz 2×2 de modos, afinación vertical y DETECCIÓN
             {
-                bassCtl[i].SetBounds((int)bxp, bky, bwid[i], bkH);
-                bxp += bwid[i] + (i == 2 ? pairGap : space);
+                int bh = Math.Min(38, (row1H - 62) / 2);
+                int gy = 40 + (row1H - 40 - (2 * bh + 8)) / 2;
+                for (int i = 0; i < 4; i++)
+                    modeButtons[i].SetBounds(12 + (i % 2) * (mbw + 6), gy + (i / 2) * (bh + 8), mbw, bh);
+                float gspace = (genW - (12 + 2 * mbw + 6) - sliderW - knobW - 12) / 3f;
+                int sx = 12 + 2 * mbw + 6 + (int)gspace;
+                sFine.SetBounds(sx, ky, sliderW, knobH);
+                kDetect.SetBounds(sx + sliderW + (int)gspace, ky, knobW, knobH);
+                btnGenCfg.SetBounds(genW - 36 - 34, 5, 28, 28);
             }
-            kBassHp.Bounds = kSweep.Bounds;
-            kBassLp.Bounds = kWide.Bounds;
             // voces: perilla de pasa altos + deslizador de pendiente
             {
                 float vspace = (voiceW - 16 - knobW - sliderW) / 3f;
                 kVHpF.SetBounds(8 + (int)vspace, ky, knobW, knobH);
                 vVHpS.SetBounds(8 + (int)(2 * vspace) + knobW, ky, sliderW, knobH);
+                btnVoiceTop.SetBounds(voiceW - 36 - 34, 5, 28, 28);
             }
-            btnBassOn.SetBounds(bassW - 36 - 66, 5, 60, 28);
-            btnBassTop.SetBounds(bassW - 36 - 66 - 34, 5, 28, 28);
-            btnVoiceTop.SetBounds(voiceW - 36 - 34, 5, 28, 28);
+            // master
+            {
+                int masterExtra = 210;
+                int mk = Math.Min(knobW, masterW - masterExtra - 10);
+                kMaster.SetBounds(10, ky, mk, knobH);
+                int bx = 10 + mk + 10, bwm = Math.Min(230, masterW - bx - 12), bh = Math.Min(38, (row1H - 64) / 3);
+                int by = 42 + (row1H - 50 - 3 * bh - 12) / 2;
+                btnAntiClip.SetBounds(bx, by, bwm - bh - 4, bh);
+                ledClip.SetBounds(bx + bwm - bh, by, bh, bh);
+                btnLimiter.SetBounds(bx, by + bh + 6, bwm - bh - 4, bh);
+                btnLimSettings.SetBounds(bx + bwm - bh, by + bh + 6, bh, bh);
+                lblGr.SetBounds(bx + 4, by + 2 * (bh + 6), bwm, bh);
+            }
+            y += row1H + gap;
 
-            int mk = Math.Min(knobW, masterW - masterExtra - 10);
-            kMaster.SetBounds(10, ky, mk, knobH);
-            int bx = 10 + mk + 10, bwm = Math.Min(230, masterW - bx - 12), bh = Math.Min(38, (rowH - 64) / 3);
-            int by = 42 + (rowH - 50 - 3 * bh - 12) / 2;
-            btnAntiClip.SetBounds(bx, by, bwm, bh);
-            btnLimiter.SetBounds(bx, by + bh + 6, bwm - bh - 4, bh);
-            btnLimSettings.SetBounds(bx + bwm - bh, by + bh + 6, bh, bh);
-            lblGr.SetBounds(bx + 4, by + 2 * (bh + 6), bwm, bh);
-            y += rowH + gap;
+            // --- Fila 2: CONTROL DE SUBGRAVES (izquierda) y CONTROL DE GRAVES (derecha) ---
+            {
+                int bandW = (W - 2 * m - gap) / 2;
+                int kh2 = row2H - 48, kw2 = (int)(kh2 * 0.8), sw2 = Math.Max(54, (int)(kw2 * 0.62));
+                subUi.Sec.SetBounds(m, y, bandW, row2H);
+                gravesUi.Sec.SetBounds(m + bandW + gap, y, W - 2 * m - gap - bandW, row2H);
+                subUi.Layout(subUi.Sec.Width, row2H, kw2, kh2, sw2);
+                gravesUi.Layout(gravesUi.Sec.Width, row2H, kw2, kh2, sw2);
+            }
+            y += row2H + gap;
 
             // --- Ecualizador (izquierda) y gráfica (derecha), mitad y mitad ---
             int eqH = H - y - m;
@@ -637,7 +711,12 @@ namespace Nutz
             int graphW = W - 2 * m - gap - halfW;
             secGraph.SetBounds(m + halfW + gap, y, graphW, eqH);
             graph.SetBounds(8, 38, graphW - 16, eqH - 44);
+            spectrum.Bounds = graph.Bounds;
+            btnCurves.SetBounds(130, 5, 86, 28);
+            btnViz.SetBounds(220, 5, 128, 28);
+            btnVizCfg.SetBounds(graphW - 36 - 34, 5, 28, 28);
             int nEq = EqCount;
+            UpdateEqBandsUi();
             float sw = (secEq.Width - 20) / (float)nEq;
             bool every = sw >= 24;
             int ew = (int)Math.Min(Math.Ceiling(sw), 44);   // con pocas bandas, deslizadores no demasiado anchos
@@ -699,54 +778,54 @@ namespace Nutz
 
         void UpdateModeUi()
         {
-            for (int i = 0; i < modeButtons.Length; i++) { modeButtons[i].Checked = i == P.Mode; modeButtons[i].Invalidate(); }
-            bool pitch = P.Mode == DspParams.ModePitch;
+            for (int i = 0; i < modeButtons.Length; i++) { modeButtons[i].Checked = ButtonModes[i] == P.Mode; modeButtons[i].Invalidate(); }
+            bool orig = P.Mode == DspParams.ModeOriginal, pitch = P.Mode == DspParams.ModePitch;
             kGrain.Enabled = pitch;
             btnAlign.Enabled = pitch;
-            sFine.Enabled = P.Mode != DspParams.ModeDivider;
-            kAtt.Enabled = kRel.Enabled = !pitch;
+            sFine.Enabled = pitch || P.Mode == DspParams.ModeSynth;
+            kAtt.Enabled = kRel.Enabled = P.Mode == DspParams.ModeDivider || P.Mode == DspParams.ModeSynth;
+            kStab.Enabled = !orig;
+            kDetect.Enabled = !orig;
+            // ORIGINAL → CONTROL DE GRAVES activo; DIVISOR/SINTE/PITCH → CONTROL DE SUBGRAVES activo
+            subUi.SetActive(!orig);
+            gravesUi.SetActive(orig);
+            subUi.UpdateTitle(P.Sub);
+            gravesUi.UpdateTitle(P.Graves);
+            graph.BassColor = (orig ? gravesUi : subUi).Sec.Accent;
+            graph.Recompute();
         }
 
         void ParamsChanged()
         {
             if (loading) return;
-            P.BassSweep = kSweep.Value; P.BassWide = kWide.Value;
-            P.BassHpSlope = vSlopeL.Value; P.BassLpSlope = vSlopeR.Value;
-            P.BassGainDb = kGain.Value; P.BassOn = btnBassOn.Checked;
+            subUi.ReadInto(P.Sub);
+            gravesUi.ReadInto(P.Graves);
             P.FineSemis = sFine.Value; P.GrainMs = kGrain.Value; P.Align = btnAlign.Checked;
             P.DetectHz = kDetect.Value; P.Stabilizer = kStab.Value; P.AttackMs = kAtt.Value; P.ReleaseMs = kRel.Value;
             P.VoiceHpFreq = kVHpF.Value; P.VoiceHpSlope = vVHpS.Value;
-            P.BassHpFreq = kBassHp.Value; P.BassLpFreq = kBassLp.Value;
-            P.BassSlopeMax = bassTopForm.Slope.Value; P.VoiceSlopeMax = voiceTopForm.Slope.Value;
+            P.VoiceSlopeMax = voiceTopForm.Slope.Value;
             P.MasterDb = kMaster.Value; P.Bypass = btnBypass.Checked;
             P.LimOn = btnLimiter.Checked;
             P.LimCeilDb = limForm.Ceil.Value; P.LimAttMs = limForm.Attack.Value;
             P.LimRelMs = limForm.Release.Value; P.LimHoldMs = limForm.Hold.Value;
-            P.BassMaxHz = bassTopForm.Freq.Value; P.VoiceMaxHz = voiceTopForm.Freq.Value;
+            P.VoiceMaxHz = voiceTopForm.Freq.Value;
             for (int i = 0; i < eq.Length; i++) P.Eq[i] = i < EqCount ? eq[i].Value : 0;
             P.EqOn = btnEqOn.Checked;
+            P.VizOn = vizMode;
             if (shared != null) shared.Write(P); // el plugin lo aplica en el siguiente bloque de audio
-            double lo, hi;
-            P.BandEdges(out lo, out hi);
-            secBass.Title = "BAJOS  ·  " + (P.BassFilterType == DspParams.FilterIndependent ? "FILTROS  " : "PASA BANDA  ") + (lo < 1 ? "0" : lo.ToString("0")) + "–" + hi.ToString("0") + " Hz";
-            secBass.Invalidate(new Rectangle(0, 0, secBass.Width, 36));
+            subUi.UpdateTitle(P.Sub);
+            gravesUi.UpdateTitle(P.Graves);
             graph.Recompute();
         }
 
         void ApplyParams(DspParams src)
         {
             loading = true;
-            bassTopForm.Freq.Value = (float)src.BassTop; voiceTopForm.Freq.Value = (float)src.VoiceTop;
-            bassTopForm.Slope.Value = src.BassSlopeMax; voiceTopForm.Slope.Value = src.VoiceSlopeMax;
-            ApplyRanges();
-            P.BassFilterType = src.BassFilterType == DspParams.FilterIndependent ? 1 : 0;
-            kBassLp.Value = src.BassLpFreq; UpdateHpRange(); kBassHp.Value = src.BassHpFreq;
-            UpdateBassTypeUi();
-            kSweep.Value = src.BassSweep; kWide.Value = src.BassWide;
-            vSlopeL.Value = src.BassHpSlope; vSlopeR.Value = src.BassLpSlope;
-            kGain.Value = src.BassGainDb;
-            btnBassOn.Checked = src.BassOn; btnBassOn.Text = src.BassOn ? "ON" : "OFF"; btnBassOn.Invalidate();
-            P.Mode = src.Mode >= 0 && src.Mode <= 2 ? src.Mode : 0;
+            subUi.Apply(src.Sub);
+            gravesUi.Apply(src.Graves);
+            voiceTopForm.Freq.Value = (float)src.VoiceTop; voiceTopForm.Slope.Value = src.VoiceSlopeMax;
+            ApplyVoiceRanges();
+            P.Mode = DspParams.ValidMode(src.Mode) ? src.Mode : 0;
             sFine.Value = src.FineSemis; kGrain.Value = src.GrainMs;
             btnAlign.Checked = src.Align; btnAlign.Invalidate();
             kDetect.Value = src.DetectHz; kStab.Value = src.Stabilizer; kAtt.Value = src.AttackMs; kRel.Value = src.ReleaseMs;
@@ -853,6 +932,16 @@ namespace Nutz
 
             float pre = 0, mg = 1;
             if (shared != null && Environment.TickCount - lastBeatTick < 1500) shared.TakeMasterStats(out pre, out mg);
+            // foquito de clipping: nivel después del master por encima del límite
+            //   limitador apagado → el saturador recorta desde 0,8 (-1,9 dBFS): distorsión (rojo)
+            //   limitador encendido → pasa de 0 dBFS pero el limitador la contiene (ámbar)
+            double post = pre * Math.Pow(10, P.MasterDb / 20);
+            if (!P.Bypass && post > (P.LimOn ? 1.0 : 0.8))
+            {
+                clipUntil = Environment.TickCount + 500;
+                clipColor = P.LimOn ? Theme.Amber : Theme.Red;
+            }
+            ledClip.SetState(Environment.TickCount - clipUntil < 0, clipColor);
             peakHistory[peakPos] = pre;
             peakPos = (peakPos + 1) % peakHistory.Length;
             grDisplay = Math.Min(mg, grDisplay + (1 - grDisplay) * 0.15f);
@@ -905,13 +994,17 @@ namespace Nutz
             using (var dlg = new SaveFileDialog { Filter = "Preset Nutʒ DSP (*.nzp)|*.nzp", DefaultExt = "nzp", InitialDirectory = PresetDir })
             {
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
-                var lines = new List<string> { "# Nutz DSP preset v4" };
+                var lines = new List<string> { "# Nutz DSP preset v5" };
                 Action<string, float> put = (k, v) => lines.Add(k + "=" + v.ToString(Inv));
                 put("sweep", P.BassSweep); put("wide", P.BassWide); put("lps", P.BassLpSlope); put("hps", P.BassHpSlope);
                 put("btype", P.BassFilterType); put("bhpf", P.BassHpFreq); put("blpf", P.BassLpFreq);
                 put("bslopeMax", P.BassSlopeMax); put("vslopeMax", P.VoiceSlopeMax);
                 put("limOn", P.LimOn ? 1 : 0); put("limCeil", P.LimCeilDb); put("limAtt", P.LimAttMs); put("limRel", P.LimRelMs); put("limHold", P.LimHoldMs);
                 put("bassMax", P.BassMaxHz); put("voiceMax", P.VoiceMaxHz);
+                var gr = P.Graves;   // CONTROL DE GRAVES
+                put("g.type", gr.FilterType); put("g.sweep", gr.Sweep); put("g.wide", gr.Wide); put("g.hpf", gr.HpFreq); put("g.lpf", gr.LpFreq);
+                put("g.hps", gr.HpSlope); put("g.lps", gr.LpSlope); put("g.gain", gr.GainDb); put("g.on", gr.On ? 1 : 0);
+                put("g.max", gr.MaxHz); put("g.slopeMax", gr.SlopeMax);
                 put("gain", P.BassGainDb); put("vhpf", P.VoiceHpFreq); put("vhps", P.VoiceHpSlope); put("master", P.MasterDb);
                 put("mode", P.Mode); put("fine", P.FineSemis); put("grain", P.GrainMs); put("align", P.Align ? 1 : 0);
                 put("detect", P.DetectHz); put("stab", P.Stabilizer); put("attack", P.AttackMs); put("release", P.ReleaseMs);
@@ -964,10 +1057,20 @@ namespace Nutz
                     p.VoiceSlopeMax = get("vslopeMax", 36);
                     p.VoiceHpFreq = get("vhpf", p.VoiceHpFreq); p.VoiceHpSlope = get("vhps", p.VoiceHpSlope);
                     p.MasterDb = get("master", p.MasterDb);
-                    p.Mode = (int)get("mode", p.Mode); p.FineSemis = get("fine", p.FineSemis); p.GrainMs = get("grain", p.GrainMs);
+                    p.Mode = (int)get("mode", p.Mode); if (!DspParams.ValidMode(p.Mode)) p.Mode = 0; p.FineSemis = get("fine", p.FineSemis); p.GrainMs = get("grain", p.GrainMs);
                     p.Align = get("align", 1) != 0; p.DetectHz = get("detect", p.DetectHz); p.Stabilizer = get("stab", p.Stabilizer);
                     p.AttackMs = get("attack", p.AttackMs); p.ReleaseMs = get("release", p.ReleaseMs);
                     p.BassOn = get("bassOn", 1) != 0;
+                    if (d.ContainsKey("g.type"))
+                    {
+                        var gr = p.Graves;
+                        gr.FilterType = get("g.type", 0) == 1 ? 1 : 0;
+                        gr.Sweep = get("g.sweep", gr.Sweep); gr.Wide = get("g.wide", gr.Wide);
+                        gr.HpFreq = get("g.hpf", gr.HpFreq); gr.LpFreq = get("g.lpf", gr.LpFreq);
+                        gr.HpSlope = get("g.hps", gr.HpSlope); gr.LpSlope = get("g.lps", gr.LpSlope);
+                        gr.GainDb = get("g.gain", gr.GainDb); gr.On = get("g.on", 1) != 0;
+                        gr.MaxHz = get("g.max", gr.MaxHz); gr.SlopeMax = get("g.slopeMax", gr.SlopeMax);
+                    }
                     p.Bypass = btnBypass.Checked;
                     p.EqBands = DspProcessor.NormBands((int)get("eqBands", 32));
                     for (int i = 0; i < 32; i++) p.Eq[i] = get("eq" + i, 0);
@@ -980,7 +1083,12 @@ namespace Nutz
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
-            if (shared != null) shared.Dispose();
+            if (shared != null)
+            {
+                // sin ventana no hace falta calcular el espectro en el plugin
+                try { P.VizOn = false; shared.Write(P); } catch (Exception) { }
+                shared.Dispose();
+            }
             base.OnFormClosed(e);
         }
     }

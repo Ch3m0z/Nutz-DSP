@@ -46,6 +46,13 @@ namespace Nutz
             Set((1 + c) / 2, -(1 + c), (1 + c) / 2, 1 + al, -2 * c, 1 - al);
         }
 
+        /// <summary>Pasa banda RBJ con ganancia 0 dB en el centro (para el visualizador).</summary>
+        public void SetBandPass(double fs, double f, double q)
+        {
+            double w = 2 * Math.PI * f / fs, c = Math.Cos(w), al = Math.Sin(w) / (2 * q);
+            Set(al, 0, -al, 1 + al, -2 * c, 1 - al);
+        }
+
         public void SetPeak(double fs, double f, double q, double db)
         {
             double A = Math.Pow(10, db / 40), w = 2 * Math.PI * f / fs, c = Math.Cos(w), al = Math.Sin(w) / (2 * q);
@@ -327,22 +334,74 @@ namespace Nutz
         }
     }
 
+    /// <summary>
+    /// Parámetros de una sección de bajos (CONTROL DE SUBGRAVES o CONTROL DE GRAVES): tipo de filtro,
+    /// pasa banda SWEEP/WIDE o pasa altos + pasa bajos independientes, pendientes, ganancia y ON.
+    /// </summary>
+    public sealed class BandParams
+    {
+        public int FilterType = DspParams.FilterBandPass;
+        public float Sweep = 41, Wide = 58;          // pasa banda: centro y ancho (Hz)
+        public float HpFreq = 12, LpFreq = 70;       // independientes
+        public float HpSlope = 24, LpSlope = 24;     // pendiente izquierda / derecha (dB/oct)
+        public float GainDb = 0;
+        public bool On = true;
+        public float MaxHz = 100;                    // frecuencia tope (40–300 Hz)
+        public float SlopeMax = 36;                  // pendiente máxima de los deslizadores
+
+        public double Top { get { return float.IsNaN(MaxHz) ? 100 : Math.Max(DspParams.BassMaxMin, Math.Min(DspParams.BassMaxMax, MaxHz)); } }
+
+        /// <summary>Bordes de la banda (0–tope). lo &lt; 1 significa sin pasa altos.</summary>
+        public void Edges(out double lo, out double hi)
+        {
+            double top = Top;
+            if (FilterType == DspParams.FilterIndependent)
+            {
+                hi = Math.Max(20, Math.Min(top, LpFreq));
+                lo = Math.Max(0, Math.Min(hi - 2, HpFreq));
+                if (lo < 1) lo = 0;
+                return;
+            }
+            double c = Math.Max(0, Math.Min(top, Sweep)), w = Math.Max(2, Math.Min(top, Wide));
+            lo = c - w / 2;
+            hi = Math.Max(10, Math.Min(top, c + w / 2));
+            if (lo < 1) lo = 0;
+            if (hi < lo + 2) hi = lo + 2;
+        }
+
+        public void CopyFrom(BandParams o)
+        {
+            FilterType = o.FilterType; Sweep = o.Sweep; Wide = o.Wide; HpFreq = o.HpFreq; LpFreq = o.LpFreq;
+            HpSlope = o.HpSlope; LpSlope = o.LpSlope; GainDb = o.GainDb; On = o.On; MaxHz = o.MaxHz; SlopeMax = o.SlopeMax;
+        }
+    }
+
     /// <summary>Parámetros escritos por la interfaz y leídos por el hilo de audio.</summary>
     public sealed class DspParams
     {
-        public const int ModePitch = 0, ModeDivider = 1, ModeSynth = 2;
+        public const int ModePitch = 0, ModeDivider = 1, ModeSynth = 2, ModeOriginal = 3;
+        public static bool ValidMode(int m) { return m >= 0 && m <= 3; }
 
-        // Filtros del bajo
-        public float BassSweep = 41, BassWide = 58;   // pasa banda 0–tope: centro y ancho (Hz)
-        public int BassFilterType = 0;                 // 0 = pasa banda (SWEEP/WIDE), 1 = pasa altos + pasa bajos independientes
-        public float BassHpFreq = 12, BassLpFreq = 70;  // modo independiente
-        public float BassSlopeMax = 36, VoiceSlopeMax = 36; // pendiente máxima de los deslizadores (36–100 dB/oct)
-        public float BassMaxHz = 100;                  // frecuencia tope del pasa banda (40–300 Hz)
+        // Secciones de bajos: SUBGRAVES (señal generada) y GRAVES (señal original, modo ORIGINAL)
+        public readonly BandParams Sub = new BandParams();
+        public readonly BandParams Graves = new BandParams { Sweep = 55, Wide = 90, HpFreq = 20, LpFreq = 100 };
+        /// <summary>Sección de bajos en uso: GRAVES en modo ORIGINAL, SUBGRAVES en los demás.</summary>
+        public BandParams Active { get { return Mode == ModeOriginal ? Graves : Sub; } }
+
+        // Accesos directos a la sección de subgraves (compatibilidad)
+        public float BassSweep { get { return Sub.Sweep; } set { Sub.Sweep = value; } }
+        public float BassWide { get { return Sub.Wide; } set { Sub.Wide = value; } }
+        public int BassFilterType { get { return Sub.FilterType; } set { Sub.FilterType = value; } }
+        public float BassHpFreq { get { return Sub.HpFreq; } set { Sub.HpFreq = value; } }
+        public float BassLpFreq { get { return Sub.LpFreq; } set { Sub.LpFreq = value; } }
+        public float BassSlopeMax { get { return Sub.SlopeMax; } set { Sub.SlopeMax = value; } }
+        public float BassMaxHz { get { return Sub.MaxHz; } set { Sub.MaxHz = value; } }
+        public float BassLpSlope { get { return Sub.LpSlope; } set { Sub.LpSlope = value; } }
+        public float BassHpSlope { get { return Sub.HpSlope; } set { Sub.HpSlope = value; } }
+        public float BassGainDb { get { return Sub.GainDb; } set { Sub.GainDb = value; } }
+        public bool BassOn { get { return Sub.On; } set { Sub.On = value; } }
+        public float VoiceSlopeMax = 36;               // pendiente máxima del deslizador de voces (36–100 dB/oct)
         public float VoiceMaxHz = 100;                 // frecuencia tope del pasa altos de voces (50–500 Hz)
-        public float BassLpSlope = 24;                 // pendiente derecha (dB/oct)
-        public float BassHpSlope = 24;                 // pendiente izquierda (dB/oct)
-        public float BassGainDb = 0;
-        public bool BassOn = true;
         // Generador
         public int Mode = ModePitch;
         public float FineSemis = 0;      // -1..+1 semitono sobre -12
@@ -356,7 +415,8 @@ namespace Nutz
         public float MasterDb = 0;
         public bool Bypass;
         public bool EqOn = true;
-        public int EqBands = 32;          // número de bandas del ecualizador: 8, 16 o 32          // ecualizador de 32 bandas encendido
+        public int EqBands = 32;          // número de bandas del ecualizador: 8, 16 o 32
+        public bool VizOn;                // la interfaz muestra el visualizador: calcular el espectro
         // Limitador
         public bool LimOn = true;
         public float LimCeilDb = -0.3f, LimAttMs = 5, LimRelMs = 250, LimHoldMs = 50;
@@ -371,26 +431,11 @@ namespace Nutz
         public const float SlopeMaxMin = 36, SlopeMaxMax = 100;
         public const float BassMaxMin = 40, BassMaxMax = 300, VoiceMaxMin = 50, VoiceMaxMax = 500;
 
-        public double BassTop { get { return float.IsNaN(BassMaxHz) ? 100 : Math.Max(BassMaxMin, Math.Min(BassMaxMax, BassMaxHz)); } }
+        public double BassTop { get { return Sub.Top; } }
         public double VoiceTop { get { return float.IsNaN(VoiceMaxHz) ? 100 : Math.Max(VoiceMaxMin, Math.Min(VoiceMaxMax, VoiceMaxHz)); } }
 
-        /// <summary>Bordes del pasa banda (0–tope). lo &lt; 1 significa sin pasa altos.</summary>
-        public void BandEdges(out double lo, out double hi)
-        {
-            double top = BassTop;
-            if (BassFilterType == FilterIndependent)
-            {
-                hi = Math.Max(20, Math.Min(top, BassLpFreq));
-                lo = Math.Max(0, Math.Min(hi - 2, BassHpFreq));
-                if (lo < 1) lo = 0;
-                return;
-            }
-            double c = Math.Max(0, Math.Min(top, BassSweep)), w = Math.Max(2, Math.Min(top, BassWide));
-            lo = c - w / 2;
-            hi = Math.Max(10, Math.Min(top, c + w / 2));
-            if (lo < 1) lo = 0;
-            if (hi < lo + 2) hi = lo + 2;
-        }
+        /// <summary>Bordes de la banda de SUBGRAVES (0–tope). lo &lt; 1 significa sin pasa altos.</summary>
+        public void BandEdges(out double lo, out double hi) { Sub.Edges(out lo, out hi); }
     }
 
     public sealed class DspProcessor
@@ -436,6 +481,14 @@ namespace Nutz
         readonly ButterworthFilter voiceL = new ButterworthFilter(), voiceR = new ButterworthFilter();
         readonly Biquad[] eqL = new Biquad[Bands], eqR = new Biquad[Bands];
         readonly bool[] eqOn = new bool[Bands];
+        // visualizador: 32 pasa banda de 1/3 de octava sobre la salida (mono)
+        readonly Biquad[] viz = new Biquad[Bands];
+        readonly bool[] vizUse = new bool[Bands];
+        readonly double[] vizAcc = new double[Bands];
+        bool vizOn;
+        /// <summary>Energía media (x²) de cada banda en el último bloque. Un seno a 0 dBFS da 0,5.</summary>
+        public readonly float[] VizLevel = new float[Bands];
+        public bool VizActive { get { return vizOn; } }
         int eqCount = 32;
         bool bassOn, bassHpOn, voiceOn, bypass;
         int mode;
@@ -450,7 +503,7 @@ namespace Nutz
 
         public DspProcessor()
         {
-            for (int i = 0; i < Bands; i++) { eqL[i] = new Biquad(); eqR[i] = new Biquad(); }
+            for (int i = 0; i < Bands; i++) { eqL[i] = new Biquad(); eqR[i] = new Biquad(); viz[i] = new Biquad(); }
         }
 
         static double[] MakeBands()
@@ -482,7 +535,7 @@ namespace Nutz
         {
             applied = P.Version;
             var d = new DspParams();
-            mode = P.Mode >= 0 && P.Mode <= 2 ? P.Mode : 0;
+            mode = DspParams.ValidMode(P.Mode) ? P.Mode : 0;
             ratio = Math.Pow(2, (-12 + Clamp(P.FineSemis, -1, 1, 0)) / 12.0);
             detectHz = Clamp(P.DetectHz, 60, 500, d.DetectHz);
             preLp.Set(fs, detectHz, 4, false);
@@ -494,18 +547,30 @@ namespace Nutz
             smoothCoef = Coef(StabSmoothMs);
             rmsCoef = Coef(StabRmsMs);
 
-            bassOn = P.BassOn;
+            // sección de bajos activa: GRAVES (ORIGINAL) o SUBGRAVES (generador)
+            var band = mode == DspParams.ModeOriginal ? P.Graves : P.Sub;
+            bassOn = band.On;
             double lo, hi;
-            P.BandEdges(out lo, out hi);
-            bassLp.Set(fs, hi, SlopeToOrder(P.BassLpSlope), false);
+            band.Edges(out lo, out hi);
+            bassLp.Set(fs, hi, SlopeToOrder(band.LpSlope), false);
             bassHpOn = lo >= 1;
-            if (bassHpOn) bassHp.Set(fs, lo, SlopeToOrder(P.BassHpSlope), true);
-            bassGain = DbToLin(P.BassGainDb) * Makeup;
+            if (bassHpOn) bassHp.Set(fs, lo, SlopeToOrder(band.HpSlope), true);
+            bassGain = DbToLin(Clamp(band.GainDb, -40, 40, 0)) * Makeup;
 
             double vf = Math.Min(P.VoiceTop, P.VoiceHpFreq);
             voiceOn = vf >= 1;
             int vo = SlopeToOrder(P.VoiceHpSlope);
             if (voiceOn) { voiceL.Set(fs, vf, vo, true); voiceR.Set(fs, vf, vo, true); }
+
+            bool vz = P.VizOn;
+            if (vz && !vizOn) foreach (var v in viz) v.Reset();
+            vizOn = vz;
+            double[] vf32 = Freqs(32);
+            for (int i = 0; i < Bands; i++)
+            {
+                vizUse[i] = vf32[i] < fs * 0.45;
+                if (vizUse[i]) viz[i].SetBandPass(fs, vf32[i], EqQ);
+            }
 
             int nb = NormBands(P.EqBands);
             double[] bf = Freqs(nb);
@@ -586,11 +651,12 @@ namespace Nutz
                 if (bypass) continue;
 
                 // 1) Bajos: banda de análisis -> generador -> LPF -> HPF -> ganancia
+                //    (modo ORIGINAL: sin generador, la mezcla mono original va directa a CONTROL DE GRAVES)
                 double b = 0;
                 if (bassOn)
                 {
-                    double src = preHp.Process(preLp.Process(0.5 * (l + r) + dn));
-                    b = Generate(src);
+                    if (mode == DspParams.ModeOriginal) b = 0.5 * (l + r) + dn;
+                    else b = Generate(preHp.Process(preLp.Process(0.5 * (l + r) + dn)));
                     b = bassLp.Process(b);
                     if (bassHpOn) b = bassHp.Process(b);
                     b *= bassGain;
@@ -620,6 +686,22 @@ namespace Nutz
                 L[i] = (float)ol; R[i] = (float)or;
                 double ao = Math.Abs(ol) > Math.Abs(or) ? Math.Abs(ol) : Math.Abs(or);
                 if (ao > op) op = (float)ao;
+            }
+            // visualizador: energía por banda de lo que sale (también en BYPASS)
+            if (vizOn && n > 0)
+            {
+                for (int k = 0; k < Bands; k++) vizAcc[k] = 0;
+                for (int i = 0; i < n; i++)
+                {
+                    double mono = 0.5 * (L[i] + R[i]) + dn;
+                    for (int k = 0; k < Bands; k++)
+                    {
+                        if (!vizUse[k]) continue;
+                        double y = viz[k].Process(mono);
+                        vizAcc[k] += y * y;
+                    }
+                }
+                for (int k = 0; k < Bands; k++) VizLevel[k] = (float)(vizAcc[k] / n);
             }
             InPeak = ip;
             OutPeak = bypass ? ip : op;

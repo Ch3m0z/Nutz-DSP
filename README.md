@@ -12,7 +12,7 @@ Restaurador de bajos para Windows 10 inspirado en los procesadores de car audio:
 
 | Señal | Proceso |
 |---|---|
-| Bajos | mono → generador de subgraves (PITCH con alineación de fase / DIVISOR / SINTE, afinación −12 ±1 st, estabilizador) → filtros de 0 a una frecuencia tope configurable de 40–300 Hz: pasa banda (SWEEP/WIDE) o pasa altos + pasa bajos independientes, pendientes de −6 hasta −100 dB/oct → ganancia −15 a +30 dB |
+| Bajos | mono → generador de subgraves (DIVISOR / SINTE / PITCH con alineación de fase, afinación −12 ±1 st, estabilizador) → CONTROL DE SUBGRAVES; o modo ORIGINAL: mono sin generador → CONTROL DE GRAVES. Cada sección: filtros de 0 a una frecuencia tope configurable de 40–300 Hz: pasa banda (SWEEP/WIDE) o pasa altos + pasa bajos independientes, pendientes de −6 hasta −100 dB/oct → ganancia −15 a +30 dB |
 | Voces | original estéreo → pasa altos de 0 a una frecuencia tope configurable de 50–500 Hz (−6 hasta −100 dB/oct) |
 | Salida | suma → EQ de 8, 16 o 32 bandas (20 Hz–20 kHz, ±12 dB) → master (con ajuste automático sin clipping) → limitador brickwall opcional (anticipación en rampa + retención, sin recorte) |
 

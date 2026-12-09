@@ -10,6 +10,8 @@ namespace Nutz
     {
         public string Title = "";
         public float Min = 6, Max = 36, Step = 6, Default = 24;
+        public float WheelStep;                 // 0 = Step
+        public Func<string, float?> Parse;      // texto escrito → valor (por defecto: número, en valor absoluto)
         public Color Accent = Theme.Green;
         public Func<float, string> Format = v => v.ToString("0");
         public event EventHandler ValueChanged;
@@ -59,6 +61,7 @@ namespace Nutz
                 // pendientes: se acepta "-48", "48" o "48 dB"
                 ValueEntry.Begin(this, new RectangleF(-6, Height - ValueH - 2, Width + 12, ValueH + 4), Format(value), Accent, t =>
                 {
+                    if (Parse != null) { var p = Parse(t); if (p.HasValue) Set(p.Value); return; }
                     var v = ValueEntry.Parse(t, Min);
                     if (v.HasValue) Set(Math.Abs(v.Value));
                 });
@@ -68,8 +71,9 @@ namespace Nutz
         }
         protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); if (dragging) FromY(e.Y); }
         protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); dragging = false; Capture = false; }
-        protected override void OnMouseWheel(MouseEventArgs e) { base.OnMouseWheel(e); Set(value + Math.Sign(e.Delta) * Step); }
+        protected override void OnMouseWheel(MouseEventArgs e) { base.OnMouseWheel(e); Set(value + Math.Sign(e.Delta) * (WheelStep > 0 ? WheelStep : Step)); }
         protected override void OnDoubleClick(EventArgs e) { base.OnDoubleClick(e); Set(Default); }
+        protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -85,16 +89,20 @@ namespace Nutz
 
             // marcas de cada paso
             int steps = Math.Max(1, (int)Math.Round((Max - Min) / Step));
+            float tick = Step;
+            if (steps > 24) { steps = 8; tick = (Max - Min) / 8; }   // pasos muy finos: 8 divisiones
             using (var p = new Pen(Theme.A(Theme.Dim, 110), 1))
                 for (int i = 0; i <= steps; i++)
                 {
-                    float yy = tr.Bottom - tr.Height * Math.Min(1f, i * Step / (Max - Min));
+                    float yy = tr.Bottom - tr.Height * Math.Min(1f, i * tick / (Max - Min));
                     g.DrawLine(p, tr.X - 9, yy, tr.X - 4, yy);
                     g.DrawLine(p, tr.Right + 4, yy, tr.Right + 9, yy);
                 }
 
             using (var path = Theme.Round(tr, tr.Width / 2)) using (var b = new SolidBrush(Theme.Track)) g.FillPath(b, path);
-            var bar = new RectangleF(tr.X, y, tr.Width, tr.Bottom - y);
+            // con rango negativo/positivo, la barra sale del cero
+            float y0 = Min < 0 && Max > 0 ? tr.Bottom - (-Min / (Max - Min)) * tr.Height : tr.Bottom;
+            var bar = new RectangleF(tr.X, Math.Min(y, y0), tr.Width, Math.Abs(y0 - y));
             for (int i = 3; i >= 1; i--)
                 using (var b = new SolidBrush(Theme.A(acc, 26))) g.FillRectangle(b, RectangleF.Inflate(bar, i * tr.Width * 0.5f, 0));
             using (var b = new SolidBrush(acc)) g.FillRectangle(b, bar);
@@ -115,7 +123,7 @@ namespace Nutz
     }
 
     /// <summary>
-    /// Gráfica de respuesta en frecuencia: pasa banda del bajo generado, pasa altos de voces,
+    /// Gráfica de respuesta en frecuencia: bajos (sección activa), pasa altos de voces,
     /// curva del ecualizador y la curva resultante (bajos + voces, con el EQ aplicado).
     /// </summary>
     public class ResponseGraph : NeonControl
@@ -146,10 +154,11 @@ namespace Nutz
             var P = Params;
             if (P == null) return;
             double lo, hi;
-            P.BandEdges(out lo, out hi);
-            lp.Set(Fs, hi, Order(P.BassLpSlope), false);
+            var band = P.Active;   // CONTROL DE GRAVES (ORIGINAL) o CONTROL DE SUBGRAVES
+            band.Edges(out lo, out hi);
+            lp.Set(Fs, hi, Order(band.LpSlope), false);
             bool hpOn = lo >= 1;
-            if (hpOn) hp.Set(Fs, lo, Order(P.BassHpSlope), true);
+            if (hpOn) hp.Set(Fs, lo, Order(band.HpSlope), true);
             double vf = Math.Min(P.VoiceTop, P.VoiceHpFreq);
             bool vOn = vf >= 1;
             if (vOn) vhp.Set(Fs, vf, Order(P.VoiceHpSlope), true);
@@ -162,12 +171,12 @@ namespace Nutz
                 on[k] = P.EqOn && k < nb && Math.Abs(P.Eq[k]) > 0.05;
                 if (on[k]) peaks[k].SetPeak(Fs, bf[k], q, P.Eq[k]);
             }
-            double bg = Math.Pow(10, P.BassGainDb / 20) * DspProcessor.Makeup;
+            double bg = Math.Pow(10, band.GainDb / 20) * DspProcessor.Makeup;
             double master = Math.Pow(10, P.MasterDb / 20);
             for (int i = 0; i < Points; i++)
             {
                 double w = 2 * Math.PI * freq[i] / Fs;
-                double hb = P.BassOn ? lp.Magnitude(w) * (hpOn ? hp.Magnitude(w) : 1) * bg : 0;
+                double hb = band.On ? lp.Magnitude(w) * (hpOn ? hp.Magnitude(w) : 1) * bg : 0;
                 double hv = vOn ? vhp.Magnitude(w) : 1;
                 double he = 1;
                 for (int k = 0; k < peaks.Length; k++) if (on[k]) he *= peaks[k].Magnitude(w);
@@ -236,7 +245,7 @@ namespace Nutz
                 }
             }
             // zona de trabajo del pasa banda (0–tope)
-            using (var b = new SolidBrush(Theme.A(BassColor, 14))) g.FillRectangle(b, r.Left, r.Top, X(Params != null ? Params.BassTop : 100) - r.Left, r.Height);
+            using (var b = new SolidBrush(Theme.A(BassColor, 14))) g.FillRectangle(b, r.Left, r.Top, X(Params != null ? Params.Active.Top : 100) - r.Left, r.Height);
 
             g.SetClip(r);
             // curva del EQ (punteada)
@@ -269,7 +278,7 @@ namespace Nutz
                 using (var b = new SolidBrush(Theme.Text)) g.DrawString(txt, lf, b, lx + 20, ly);
                 lx += 26 + g.MeasureString(txt, lf).Width;
             };
-            item("Pasa banda (bajo)", BassColor, false);
+            item("Bajos", BassColor, false);
             item("Voces", VoiceColor, false);
             item("EQ", EqColor, true);
             item("Resultado", TotalColor, false);
@@ -283,6 +292,10 @@ namespace Nutz
     public class LimiterForm : Form
     {
         public readonly Knob Ceil, Attack, Release, Hold;
+        readonly Section panel;
+
+        /// <summary>Aplica el color de la sección MASTER a toda la ventana.</summary>
+        public void SetAccent(Color c) { PopupColors.Apply(panel, c); }
         public event EventHandler Changed;
 
         public LimiterForm(Color accent)
@@ -297,6 +310,7 @@ namespace Nutz
             DoubleBuffered = true;
 
             var sec = new Section { Title = "LIMITADOR", Accent = accent, Bounds = new Rectangle(10, 10, 540, 220) };
+            panel = sec;
             Controls.Add(sec);
             Func<string, float, float, float, float, Func<float, string>, string, Knob> mk = (title, min, max, step, def, fmt, tip) =>
             {
@@ -322,10 +336,32 @@ namespace Nutz
         }
     }
 
+    /// <summary>Colorea una sección de ventana emergente y todos sus controles.</summary>
+    public static class PopupColors
+    {
+        public static void Apply(Section sec, Color c)
+        {
+            if (sec == null) return;
+            sec.Accent = c;
+            foreach (Control ctl in sec.Controls)
+            {
+                var k = ctl as Knob; if (k != null) k.Accent = c;
+                var v = ctl as VSlider; if (v != null) v.Accent = c;
+                var b = ctl as NeonButton; if (b != null) b.Accent = c;
+                ctl.Invalidate();
+            }
+            sec.Invalidate();
+        }
+    }
+
     /// <summary>Ventana emergente de configuración de un filtro: frecuencia tope y pendiente máxima.</summary>
     public class TopForm : Form
     {
         public readonly Knob Freq, Slope;
+        Section panel;
+
+        /// <summary>Aplica el color de la sección dueña a toda la ventana.</summary>
+        public void SetAccent(Color c) { PopupColors.Apply(panel, c); }
         public event EventHandler Changed;
 
         public TopForm(string title, string section, float min, float max, float def, string tip, Color accent)
@@ -339,6 +375,7 @@ namespace Nutz
             ClientSize = new Size(380, 240);
             DoubleBuffered = true;
             var sec = new Section { Title = section, Accent = accent, Bounds = new Rectangle(10, 10, 360, 220) };
+            panel = sec;
             Controls.Add(sec);
             EventHandler fire = (s, e) => { var h = Changed; if (h != null) h(this, EventArgs.Empty); };
             Freq = new Knob { Title = "FRECUENCIA TOPE", Min = min, Max = max, Step = 5, Default = def, Accent = accent,

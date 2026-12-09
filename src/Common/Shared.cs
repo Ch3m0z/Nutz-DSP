@@ -30,6 +30,11 @@ namespace Nutz
         const int OBassMax = 240, OVoiceMax = 244, OEqOff = 248; // EqOff: 0 = EQ encendido
         // v4b: tipo de filtro del bajo, filtros independientes y pendientes máximas
         const int OBassType = 296, OBassHpF2 = 300, OBassLpF2 = 304, OBassSlopeMax = 308, OVoiceSlopeMax = 312, OEqBands = 316;
+        // sección CONTROL DE GRAVES (modo ORIGINAL); OGrMark = 1 cuando está guardada
+        const int OGrMark = 320, OGrType = 324, OGrSweep = 328, OGrWide = 332, OGrHp = 336, OGrLp = 340,
+                  OGrHpS = 344, OGrLpS = 348, OGrGain = 352, OGrOff = 356, OGrMax = 360, OGrSlopeMax = 364;
+        // visualizador: VizOn (parámetro) y 32 niveles por banda que publica el plugin
+        const int OVizOn = 368, OViz = 400;   // 400..527
         const int OInPeak = 256, OOutPeak = 260, OBeat = 264, ORate = 268, OChannels = 272, OPrePeak = 276, OMinGain = 280;
 
         public static readonly string Dir =
@@ -140,6 +145,16 @@ namespace Nutz
                     P.EqOn = *(int*)(p + OEqOff) == 0;
                     P.BassFilterType = *(int*)(p + OBassType) == 1 ? 1 : 0;
                     P.EqBands = DspProcessor.NormBands(*(int*)(p + OEqBands));   // 0 (estado anterior) → 32
+                    P.VizOn = *(int*)(p + OVizOn) != 0;
+                    if (*(int*)(p + OGrMark) == 1)
+                    {
+                        var g = P.Graves;
+                        g.FilterType = *(int*)(p + OGrType) == 1 ? 1 : 0;
+                        g.Sweep = F(OGrSweep); g.Wide = F(OGrWide); g.HpFreq = F(OGrHp); g.LpFreq = F(OGrLp);
+                        g.HpSlope = F(OGrHpS); g.LpSlope = F(OGrLpS); g.GainDb = F(OGrGain);
+                        g.On = *(int*)(p + OGrOff) == 0; g.MaxHz = F(OGrMax);
+                        g.SlopeMax = Math.Max(DspParams.SlopeMaxMin, Math.Min(DspParams.SlopeMaxMax, F(OGrSlopeMax)));
+                    }
                     float lp2 = F(OBassLpF2);
                     if (lp2 >= 20) { P.BassLpFreq = lp2; P.BassHpFreq = F(OBassHpF2); }
                     else { double lo, hi; P.BandEdges(out lo, out hi); P.BassLpFreq = (float)Math.Max(20, hi); P.BassHpFreq = (float)lo; }
@@ -185,6 +200,13 @@ namespace Nutz
             F(OLimAtt, P.LimAttMs); F(OLimRel, P.LimRelMs); F(OLimHold, P.LimHoldMs);
             F(OBassMax, P.BassMaxHz); F(OVoiceMax, P.VoiceMaxHz);
             *(int*)(p + OEqOff) = P.EqOn ? 0 : 1;
+            {
+                var g = P.Graves;
+                *(int*)(p + OGrType) = g.FilterType; F(OGrSweep, g.Sweep); F(OGrWide, g.Wide); F(OGrHp, g.HpFreq); F(OGrLp, g.LpFreq);
+                F(OGrHpS, g.HpSlope); F(OGrLpS, g.LpSlope); F(OGrGain, g.GainDb); *(int*)(p + OGrOff) = g.On ? 0 : 1;
+                F(OGrMax, g.MaxHz); F(OGrSlopeMax, g.SlopeMax); *(int*)(p + OGrMark) = 1;
+            }
+            *(int*)(p + OVizOn) = P.VizOn ? 1 : 0;
             *(int*)(p + OBassType) = P.BassFilterType; *(int*)(p + OEqBands) = DspProcessor.NormBands(P.EqBands); F(OBassHpF2, P.BassHpFreq); F(OBassLpF2, P.BassLpFreq);
             F(OBassSlopeMax, P.BassSlopeMax); F(OVoiceSlopeMax, P.VoiceSlopeMax);
             F(OGain, P.BassGainDb); *(int*)(p + OBassOn) = P.BassOn ? 1 : 0;
@@ -210,6 +232,19 @@ namespace Nutz
             *(int*)(p + ORate) = rate;
             *(int*)(p + OChannels) = channels;
             Interlocked.Increment(ref *(int*)(p + OBeat));
+        }
+
+        /// <summary>Plugin: publica la energía de las 32 bandas (se guarda el máximo hasta que la interfaz lo lee).</summary>
+        public void ReportSpectrum(float[] levels)
+        {
+            for (int k = 0; k < 32 && k < levels.Length; k++)
+                if (levels[k] > F(OViz + 4 * k)) F(OViz + 4 * k, levels[k]);
+        }
+
+        /// <summary>Interfaz: toma la energía de las 32 bandas desde la última lectura.</summary>
+        public void TakeSpectrum(float[] dst)
+        {
+            for (int k = 0; k < 32 && k < dst.Length; k++) { dst[k] = F(OViz + 4 * k); F(OViz + 4 * k, 0); }
         }
 
         public int Heartbeat { get { return Volatile.Read(ref *(int*)(p + OBeat)); } }

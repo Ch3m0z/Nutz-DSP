@@ -311,7 +311,11 @@ namespace Nutz
                 dsp.InPeak = 0; dsp.OutPeak = 0; dsp.PrePeak = 0; dsp.MinGain = 1;
                 dsp.Process(l, r, n);
                 for (int i = 0; i < n; i++) { outL[i] = l[i]; outR[i] = r[i]; }
-                if (s != null && report) s.Report(dsp.InPeak, dsp.OutPeak, dsp.PrePeak, dsp.MinGain, rate, 2);
+                if (s != null && report)
+                {
+                    s.Report(dsp.InPeak, dsp.OutPeak, dsp.PrePeak, dsp.MinGain, rate, 2);
+                    if (dsp.VizActive) s.ReportSpectrum(dsp.VizLevel);
+                }
             }
         }
 

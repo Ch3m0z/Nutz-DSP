@@ -28,29 +28,36 @@ CÓMO FUNCIONA
   guardados tus ajustes.
 
   Señal:
-    1) BAJOS: mezcla mono -> una octava abajo (-12 semitonos)
-              -> pasa bajos 20–100 Hz (-6 a -36 dB/oct)
-              -> pasa altos 0–20 Hz (0 = apagado, -6 a -36 dB/oct) -> ganancia ±15 dB
-    2) VOCES: señal original estéreo -> pasa altos 20–100 Hz (-6 a -36 dB/oct)
-    Ambas se suman -> ecualizador de 32 bandas (20 Hz–20 kHz, ±12 dB)
-    -> volumen master -> limitador suave.
+    1) BAJOS:  mezcla mono -> generador (DIVISOR / SINTE / PITCH: una octava abajo)
+               -> CONTROL DE SUBGRAVES (filtros + ganancia)
+               modo ORIGINAL: mezcla mono sin generador -> CONTROL DE GRAVES
+    2) VOCES:  señal original estéreo -> pasa altos (0 hasta la frecuencia tope)
+    Ambas se suman -> ecualizador de 8, 16 o 32 bandas (20 Hz–20 kHz, ±12 dB)
+    -> volumen master -> limitador (o saturador si el limitador está apagado).
 
 
-GENERADOR DE SUBGRAVES (modos)
-------------------------------
-  PITCH    Baja una octava todo el grave (lo más natural). Usa "ALINEAR FASE" encendido:
-           evita el vaivén rítmico de volumen (cancelación entre granos).
+GENERADOR DE SUBGRAVES (modos, matriz 2×2)
+------------------------------------------
+  ORIGINAL Sin generador: la señal original (mono) va directa a CONTROL DE GRAVES.
+           Se activa CONTROL DE GRAVES y se desactiva CONTROL DE SUBGRAVES.
   DIVISOR  Divisor de octava estilo analógico: muy estable, sonido más sintético.
   SINTE    Detecta la nota del bajo y genera una senoidal pura (el sub más limpio).
+  PITCH    Baja una octava todo el grave (lo más natural). Usa "ALINEAR FASE" encendido:
+           evita el vaivén rítmico de volumen (cancelación entre granos).
+  Con DIVISOR, SINTE o PITCH se activa CONTROL DE SUBGRAVES y se desactiva CONTROL DE GRAVES.
 
-  AFINACIÓN DEL SUB  -13 a -11 semitonos (ajuste fino ±1 st, deslizador). PITCH y SINTE.
-  GRANO              20–150 ms (PITCH). Largo = más suave; corto = sigue mejor los golpes.
-  DETECCIÓN          80–400 Hz: límite superior del grave que se analiza.
-  ESTABILIZADOR      0–100 %: iguala el nivel del sub al del bajo original y rellena caídas.
-  ATAQUE/LIBERACIÓN  DIVISOR y SINTE: rapidez con que el sub sigue y suelta cada golpe.
+  AFINACIÓN   Deslizador vertical: -13 a -11 semitonos (ajuste fino ±1 st). PITCH y SINTE.
+  DETECCIÓN   80–400 Hz: límite superior del grave que se analiza.
+  ⚙           Ventana con el resto del generador:
+              GRANO          20–150 ms (PITCH). Largo = más suave; corto = sigue mejor los golpes.
+              ESTABILIZADOR  0–100 %: iguala el nivel del sub al del bajo original.
+              ATAQUE/LIBERACIÓN  DIVISOR y SINTE: rapidez con que el sub sigue y suelta cada golpe.
+              ALINEAR FASE   PITCH: evita el vaivén de volumen.
 
-BAJOS · FILTROS
----------------
+CONTROL DE SUBGRAVES / CONTROL DE GRAVES
+----------------------------------------
+  Dos secciones iguales. SUBGRAVES filtra el sub generado; GRAVES filtra la señal
+  original en modo ORIGINAL. Solo una está activa; la otra se ve atenuada ("INACTIVO").
   TIPO DE FILTRO
     PASA BANDA      SWEEP = centro de la banda, WIDE = ancho en Hz.
                     Ej.: SWEEP 41 + WIDE 58 = banda de 12 a 70 Hz.
@@ -59,8 +66,8 @@ BAJOS · FILTROS
   PEND. IZQ./DER.  Deslizadores verticales: pendiente de cada lado (en INDEPENDIENTES:
              del pasa altos y del pasa bajos).
   GANANCIA   -15 a +30 dB.
-  El título de la sección muestra la banda resultante.
-  ⚙ (bajos)  FRECUENCIA TOPE de los filtros (40–300 Hz) y PENDIENTE MÁX. de los
+  El título de cada sección muestra la banda resultante.
+  ⚙          FRECUENCIA TOPE de los filtros (40–300 Hz) y PENDIENTE MÁX. de los
              deslizadores (36 a 100 dB/oct).
 
 VOCES
@@ -73,6 +80,9 @@ MASTER
 ------
   AJUSTAR SIN CLIPPING  Pon música con mucho bajo unos segundos y púlsalo: el VOLUMEN
              se ajusta al máximo en que los picos de los últimos 10 s no superan 0 dBFS.
+  !          Foquito de clipping: ROJO = hay distorsión (limitador apagado y el saturador
+             está recortando); ÁMBAR = la señal pasa de 0 dBFS pero el limitador la
+             contiene. Si se enciende, pulsa AJUSTAR SIN CLIPPING.
   LIMITADOR  Encendido: limita los picos para evitar la distorsión (indica la reducción).
              Apagado: saturador a toda potencia (como la versión original): aplasta los
              picos con distorsión, como un amplificador forzado.
@@ -87,8 +97,11 @@ MASTER
 
 GRÁFICA DE RESPUESTA
 --------------------
-  Muestra el pasa banda del bajo, el pasa altos de voces, la curva del EQ (punteada) y el
-  resultado (bajo + voces con el EQ y el master aplicados). Pasa el ratón para leer valores.
+  CURVAS / VISUALIZADOR: elige entre las curvas de respuesta y un visualizador de
+  32 bandas de la música que está sonando, en tiempo real (toma el color de la sección).
+  ⚙ (visualizador): SUBIDA, CAÍDA, RANGO, GANANCIA de la vista y marcas de PICOS.
+  Muestra la curva de bajos (de la sección activa: subgraves o graves), el pasa altos
+  de voces, la curva del EQ (punteada) y el resultado (bajo + voces con el EQ y el master aplicados). Pasa el ratón para leer valores.
 
 
 CONTROLES

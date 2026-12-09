@@ -146,6 +146,7 @@ namespace Nutz
         public float Min, Max = 1, Step = 1, Default;
         public Color Accent = Theme.Green;
         public Func<float, string> Format = v => v.ToString("0");
+        public bool Reverse;     // indicador de derecha a izquierda (perillas de pasa altos)
         public event EventHandler ValueChanged;
 
         float value, dragValue;
@@ -238,7 +239,8 @@ namespace Nutz
             // Pista y arco de valor (bipolar si el rango cruza 0)
             var arcR = RectangleF.Inflate(ring, -rw / 2, -rw / 2);
             using (var p = new Pen(Theme.Track, rw) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawArc(p, arcR, 135, 270);
-            float t0 = (Min < 0 && Max > 0) ? -Min / (Max - Min) : 0;
+            // Reverse (pasa altos): el indicador se rellena desde el máximo hacia el valor (derecha → izquierda)
+            float t0 = Reverse ? 1 : (Min < 0 && Max > 0) ? -Min / (Max - Min) : 0;
             float sweep = 270 * Math.Abs(t - t0);
             if (sweep > 0.5f) Theme.GlowArc(g, acc, arcR, 135 + 270 * Math.Min(t, t0), sweep, rw);
 
