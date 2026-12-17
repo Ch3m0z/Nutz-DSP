@@ -79,13 +79,14 @@ namespace Nutz
         {
             var g = e.Graphics;
             Theme.Prepare(g);
-            Color acc = Enabled ? Accent : Color.FromArgb(70, 78, 72);
+            Color acc = Enabled ? Accent : Skin.Disabled;
+            int seed = System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this);
             var tr = Track;
             float t = (value - Min) / (Max - Min);
             float y = tr.Bottom - t * tr.Height;
 
             using (var b = new SolidBrush(Theme.Dim))
-                g.DrawString(Title, Theme.Font(Math.Max(9, Height * 0.07f), true), b, new RectangleF(-20, 0, Width + 40, TitleH), Theme.Center);
+                g.DrawString(L.T(Title), Theme.Font(Math.Max(9, Height * 0.07f), true), b, new RectangleF(-20, 0, Width + 40, TitleH), Theme.Center);
 
             // marcas de cada paso
             int steps = Math.Max(1, (int)Math.Round((Max - Min) / Step));
@@ -99,24 +100,15 @@ namespace Nutz
                     g.DrawLine(p, tr.Right + 4, yy, tr.Right + 9, yy);
                 }
 
-            using (var path = Theme.Round(tr, tr.Width / 2)) using (var b = new SolidBrush(Theme.Track)) g.FillPath(b, path);
+            Skin.SliderTrack(g, tr, seed);
             // con rango negativo/positivo, la barra sale del cero
             float y0 = Min < 0 && Max > 0 ? tr.Bottom - (-Min / (Max - Min)) * tr.Height : tr.Bottom;
-            var bar = new RectangleF(tr.X, Math.Min(y, y0), tr.Width, Math.Abs(y0 - y));
-            for (int i = 3; i >= 1; i--)
-                using (var b = new SolidBrush(Theme.A(acc, 26))) g.FillRectangle(b, RectangleF.Inflate(bar, i * tr.Width * 0.5f, 0));
-            using (var b = new SolidBrush(acc)) g.FillRectangle(b, bar);
+            Skin.Bar(g, new RectangleF(tr.X, Math.Min(y, y0), tr.Width, Math.Abs(y0 - y)), acc, tr.Width * 0.5f, seed);
 
             float th = Math.Max(10, Width * 0.24f), tw = Math.Max(18, Width * 0.62f);
-            var thumb = new RectangleF(Width / 2f - tw / 2, y - th / 2, tw, th);
-            using (var path = Theme.Round(thumb, th * 0.35f))
-            {
-                using (var lb = new LinearGradientBrush(thumb, Color.FromArgb(235, 96, 106, 100), Color.FromArgb(245, 18, 21, 19), 90f))
-                    g.FillPath(lb, path);
-                using (var p = new Pen(hover || dragging ? acc : Theme.A(Color.White, 140), 1.3f)) g.DrawPath(p, path);
-            }
+            Skin.Thumb(g, new RectangleF(Width / 2f - tw / 2, y - th / 2, tw, th), acc, hover || dragging, seed);
 
-            using (var b = new SolidBrush(acc))
+            using (var b = new SolidBrush(Enabled ? Skin.Readable(acc) : acc))
                 g.DrawString(Format(value), Theme.Font(Math.Max(10, Height * 0.085f), true), b,
                              new RectangleF(-20, Height - ValueH, Width + 40, ValueH), Theme.Center);
         }
@@ -211,7 +203,7 @@ namespace Nutz
             int i = (int)Math.Round((Points - 1) * Math.Log(f / FMin) / Math.Log(FMax / FMin));
             i = Math.Max(0, Math.Min(Points - 1, i));
             hoverText = (f >= 1000 ? (f / 1000).ToString("0.0") + " kHz" : f.ToString("0") + " Hz") +
-                        "   resultado " + total[i].ToString("+0.0;-0.0") + " dB";
+                        "   " + L.T("resultado") + " " + total[i].ToString("+0.0;-0.0") + " dB";
             Invalidate();
         }
         protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hoverText = null; Invalidate(); }
@@ -221,11 +213,11 @@ namespace Nutz
             var g = e.Graphics;
             Theme.Prepare(g);
             var r = Plot;
-            using (var b = new SolidBrush(Color.FromArgb(14, 16, 15))) g.FillRectangle(b, r);
+            using (var b = new SolidBrush(Theme.PlotBack)) g.FillRectangle(b, r);
 
             var small = Theme.Font(10, false);
-            using (var grid = new Pen(Color.FromArgb(38, 44, 40)))
-            using (var grid0 = new Pen(Color.FromArgb(70, 80, 74)))
+            using (var grid = new Pen(Theme.Grid))
+            using (var grid0 = new Pen(Theme.Grid0))
             using (var tb = new SolidBrush(Theme.Dim))
             {
                 foreach (double f in new double[] { 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000 })
@@ -236,7 +228,7 @@ namespace Nutz
                     g.DrawString(s, small, tb, new RectangleF(x - 20, r.Bottom + 2, 40, 14), Theme.Center);
                 }
                 foreach (double f in new double[] { 30, 40, 60, 70, 80, 90 })
-                    using (var p = new Pen(Color.FromArgb(28, 33, 30))) g.DrawLine(p, X(f), r.Top, X(f), r.Bottom);
+                    using (var p = new Pen(Theme.A(Theme.Grid, 160))) g.DrawLine(p, X(f), r.Top, X(f), r.Bottom);
                 for (int db = -24; db <= 36; db += 12)
                 {
                     float y = Y(db);
@@ -278,10 +270,10 @@ namespace Nutz
                 using (var b = new SolidBrush(Theme.Text)) g.DrawString(txt, lf, b, lx + 20, ly);
                 lx += 26 + g.MeasureString(txt, lf).Width;
             };
-            item("Bajos", BassColor, false);
-            item("Voces", VoiceColor, false);
+            item(L.T("Bajos"), BassColor, false);
+            item(L.T("Voces"), VoiceColor, false);
             item("EQ", EqColor, true);
-            item("Resultado", TotalColor, false);
+            item(L.T("Resultado"), TotalColor, false);
             if (hoverText != null)
                 using (var b = new SolidBrush(Theme.Text))
                     g.DrawString(hoverText, lf, b, new RectangleF(r.Left, r.Top + 4, r.Width - 6, 18), new StringFormat { Alignment = StringAlignment.Far });
@@ -300,7 +292,7 @@ namespace Nutz
 
         public LimiterForm(Color accent)
         {
-            Text = "Limitador — ajustes";
+            L.Bind(this, "Limitador — ajustes");
             BackColor = Theme.Back;
             ForeColor = Theme.Text;
             FormBorderStyle = FormBorderStyle.FixedToolWindow;
@@ -317,7 +309,7 @@ namespace Nutz
                 var k = new Knob { Title = title, Min = min, Max = max, Step = step, Default = def, Accent = accent, Format = fmt };
                 k.Value = def;
                 k.ValueChanged += (s, e) => { var h = Changed; if (h != null) h(this, EventArgs.Empty); };
-                new ToolTip().SetToolTip(k, tip);
+                L.Tip(null, k, () => L.T(tip));
                 sec.Controls.Add(k);
                 return k;
             };
@@ -366,7 +358,7 @@ namespace Nutz
 
         public TopForm(string title, string section, float min, float max, float def, string tip, Color accent)
         {
-            Text = title;
+            L.Bind(this, title);
             BackColor = Theme.Back;
             ForeColor = Theme.Text;
             FormBorderStyle = FormBorderStyle.FixedToolWindow;
@@ -382,12 +374,12 @@ namespace Nutz
                               Format = v => v.ToString("0") + " Hz" };
             Freq.Value = def;
             Freq.ValueChanged += fire;
-            new ToolTip().SetToolTip(Freq, tip + "\nClic en el número para escribirlo.");
+            L.Tip(null, Freq, () => L.T(tip) + L.T("\nClic en el número para escribirlo."));
             Slope = new Knob { Title = "PENDIENTE MÁX.", Min = DspParams.SlopeMaxMin, Max = DspParams.SlopeMaxMax, Step = 2, Default = 36,
                                Accent = accent, Format = v => "-" + v.ToString("0") + " dB/oct" };
             Slope.Value = 36;
             Slope.ValueChanged += fire;
-            new ToolTip().SetToolTip(Slope, "Pendiente más pronunciada que permiten los deslizadores (36 a 100 dB/oct).\nClic en el número para escribirla.");
+            L.Tip(null, Slope, () => L.T("Pendiente más pronunciada que permiten los deslizadores (36 a 100 dB/oct).\nClic en el número para escribirla."));
             Freq.SetBounds(20, 44, 150, 166);
             Slope.SetBounds(190, 44, 150, 166);
             sec.Controls.Add(Freq);

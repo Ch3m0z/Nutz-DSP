@@ -105,6 +105,20 @@ GRÁFICA DE RESPUESTA
   de voces, la curva del EQ (punteada) y el resultado (bajo + voces con el EQ y el master aplicados). Pasa el ratón para leer valores.
 
 
+TEMAS E IDIOMA
+--------------
+  TEMAS   (debajo de ACTIVAR/DESACTIVAR) abre la ventana de apariencia:
+          PRESETS DE COLOR: Multicolor (tus colores de siempre), Radioactivo (verde puro y
+          cian), Cherry (rojos oscuros y claros), Lavanda (violeta puro y morados), Océano,
+          Atardecer, Bosque, Neón y Plata. Cada preset usa tonos distintos para las curvas
+          de la gráfica (bajos, voces, EQ y resultado).
+          MODO: OSCURO o CLARO (en claro, los colores se oscurecen para contrastar).
+          ESTILO DE LOS CONTROLES: VIDRIO (cristal), PLANO (diseño plano clásico),
+          CARICATURA (dibujado a lápiz) y METÁLICO (metal cepillado). Todos usan los
+          colores del tema.
+  IDIOMA  (debajo de BYPASS) cambia toda la interfaz entre español, inglés y francés.
+  La apariencia y el idioma se guardan en %APPDATA%\NutzDSP\theme.ini.
+
 CONTROLES
 ---------
   Colores:   el círculo de color a la derecha de cada sección cambia el color de toda la

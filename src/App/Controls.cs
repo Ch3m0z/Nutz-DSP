@@ -9,13 +9,14 @@ namespace Nutz
 {
     static class Theme
     {
-        public static readonly Color Back = Color.FromArgb(9, 10, 9);
-        public static readonly Color PanelTop = Color.FromArgb(30, 33, 31);
-        public static readonly Color PanelBottom = Color.FromArgb(17, 19, 18);
-        public static readonly Color Border = Color.FromArgb(48, 54, 50);
-        public static readonly Color Track = Color.FromArgb(36, 41, 38);
-        public static readonly Color Text = Color.FromArgb(226, 236, 228);
-        public static readonly Color Dim = Color.FromArgb(128, 140, 131);
+        public static Color Back = Color.FromArgb(9, 10, 9);
+        public static Color PanelTop = Color.FromArgb(30, 33, 31);
+        public static Color PanelBottom = Color.FromArgb(17, 19, 18);
+        public static Color Border = Color.FromArgb(48, 54, 50);
+        public static Color Track = Color.FromArgb(36, 41, 38);
+        public static Color Text = Color.FromArgb(226, 236, 228);
+        public static Color Dim = Color.FromArgb(128, 140, 131);
+        public static Color PlotBack = Color.FromArgb(14, 16, 15), Grid = Color.FromArgb(38, 44, 40), Grid0 = Color.FromArgb(70, 80, 74);
         public static readonly Color Green = Color.FromArgb(57, 255, 20);    // verde radiactivo
         public static readonly Color Aqua = Color.FromArgb(0, 255, 170);     // voces
         public static readonly Color Lime = Color.FromArgb(212, 255, 0);     // master
@@ -112,7 +113,7 @@ namespace Nutz
             var p = parent.PointToClient(host.PointToScreen(new Point((int)(area.X + area.Width / 2 - w / 2), (int)(area.Y + area.Height / 2 - h / 2))));
             var tb = new TextBox
             {
-                Text = text, BorderStyle = BorderStyle.FixedSingle, BackColor = Color.FromArgb(10, 12, 11), ForeColor = accent,
+                Text = text, BorderStyle = BorderStyle.FixedSingle, BackColor = Theme.PanelBottom, ForeColor = accent,
                 Font = Theme.Font(Math.Max(11, h * 0.55f), true), TextAlign = HorizontalAlignment.Center
             };
             tb.SetBounds(Math.Max(0, Math.Min(parent.ClientSize.Width - w, p.X)), p.Y, w, h);
@@ -216,7 +217,8 @@ namespace Nutz
         {
             var g = e.Graphics;
             Theme.Prepare(g);
-            Color acc = Enabled ? Accent : Color.FromArgb(70, 78, 72);
+            Color acc = Enabled ? Accent : Skin.Disabled;
+            int seed = System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this);
             float titleH = Height * 0.14f, valueH = Height * 0.17f;
             float d = Math.Min(Width * 0.86f, Height - titleH - valueH);
             var ring = new RectangleF((Width - d) / 2, titleH + 2, d, d);
@@ -224,7 +226,7 @@ namespace Nutz
             float rw = Math.Max(2.5f, d * 0.05f);
 
             using (var b = new SolidBrush(Theme.Dim))
-                g.DrawString(Title, Theme.Font(Math.Max(9, Height * 0.085f), true), b, new RectangleF(-10, 0, Width + 20, titleH), Theme.Center);
+                g.DrawString(L.T(Title), Theme.Font(Math.Max(9, Height * 0.085f), true), b, new RectangleF(-10, 0, Width + 20, titleH), Theme.Center);
 
             // Marcas
             float cx = ring.X + d / 2, cy = ring.Y + d / 2;
@@ -236,55 +238,19 @@ namespace Nutz
                     g.DrawLine(p, cx + (float)Math.Cos(a) * r1, cy + (float)Math.Sin(a) * r1, cx + (float)Math.Cos(a) * r2, cy + (float)Math.Sin(a) * r2);
                 }
 
-            // Pista y arco de valor (bipolar si el rango cruza 0)
+            // Pista y arco de valor (bipolar si el rango cruza 0), según el estilo de los controles
             var arcR = RectangleF.Inflate(ring, -rw / 2, -rw / 2);
-            using (var p = new Pen(Theme.Track, rw) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawArc(p, arcR, 135, 270);
+            Skin.KnobTrack(g, arcR, rw, seed);
             // Reverse (pasa altos): el indicador se rellena desde el máximo hacia el valor (derecha → izquierda)
             float t0 = Reverse ? 1 : (Min < 0 && Max > 0) ? -Min / (Max - Min) : 0;
             float sweep = 270 * Math.Abs(t - t0);
-            if (sweep > 0.5f) Theme.GlowArc(g, acc, arcR, 135 + 270 * Math.Min(t, t0), sweep, rw);
+            if (sweep > 0.5f) Skin.KnobArc(g, acc, arcR, 135 + 270 * Math.Min(t, t0), sweep, rw, seed);
 
-            // Cuerpo de cristal
             var body = RectangleF.Inflate(ring, -rw * 2.6f, -rw * 2.6f);
-            using (var path = new GraphicsPath())
-            {
-                path.AddEllipse(body);
-                using (var pg = new PathGradientBrush(path))
-                {
-                    pg.CenterPoint = new PointF(body.X + body.Width * 0.38f, body.Y + body.Height * 0.3f);
-                    pg.CenterColor = Color.FromArgb(235, 78, 88, 82);
-                    pg.SurroundColors = new[] { Color.FromArgb(250, 8, 10, 9) };
-                    g.FillPath(pg, path);
-                }
-                // Reflejo interior del neón (cáustica inferior)
-                using (var pg = new PathGradientBrush(path))
-                {
-                    pg.CenterPoint = new PointF(body.X + body.Width * 0.5f, body.Bottom - body.Height * 0.12f);
-                    pg.CenterColor = Theme.A(acc, hover ? 120 : 80);
-                    pg.SurroundColors = new[] { Color.FromArgb(0, acc) };
-                    g.FillPath(pg, path);
-                }
-            }
-            // Borde de cristal
-            using (var lb = new LinearGradientBrush(body, Color.FromArgb(170, 255, 255, 255), Color.FromArgb(25, 255, 255, 255), 90f))
-            using (var p = new Pen(lb, Math.Max(1.2f, d * 0.012f)))
-                g.DrawEllipse(p, body);
-            // Brillo especular
-            var spec = new RectangleF(body.X + body.Width * 0.17f, body.Y + body.Height * 0.06f, body.Width * 0.66f, body.Height * 0.42f);
-            using (var lb = new LinearGradientBrush(new RectangleF(spec.X, spec.Y - 1, spec.Width, spec.Height + 2),
-                                                    Color.FromArgb(120, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), 90f))
-                g.FillEllipse(lb, spec);
+            Skin.KnobBody(g, body, acc, hover, d, seed);
+            Skin.KnobPointer(g, cx, cy, body, (135 + 270 * t) * Math.PI / 180, acc, d, seed);
 
-            // Indicador luminoso
-            double ang = (135 + 270 * t) * Math.PI / 180;
-            float pr = body.Width / 2 * 0.72f, dot = Math.Max(3, d * 0.07f);
-            float px = cx + (float)Math.Cos(ang) * pr, py = cy + (float)Math.Sin(ang) * pr;
-            for (int i = 3; i >= 1; i--)
-                using (var b = new SolidBrush(Theme.A(acc, 40)))
-                    g.FillEllipse(b, px - dot / 2 - i * dot * 0.4f, py - dot / 2 - i * dot * 0.4f, dot + i * dot * 0.8f, dot + i * dot * 0.8f);
-            using (var b = new SolidBrush(Color.FromArgb(240, 255, 255, 255))) g.FillEllipse(b, px - dot / 2, py - dot / 2, dot, dot);
-
-            using (var b = new SolidBrush(acc))
+            using (var b = new SolidBrush(Enabled ? Skin.Readable(acc) : acc))
                 g.DrawString(Format(value), Theme.Font(Math.Max(11, Height * 0.11f), true), b,
                              new RectangleF(-10, Height - valueH, Width + 20, valueH), Theme.Center);
         }
@@ -487,7 +453,7 @@ namespace Nutz
         public string FreqLabel = "";
         public bool ShowLabel = true;
         public Color Accent = Theme.Green;
-        Color Acc { get { return Enabled ? Accent : Color.FromArgb(70, 78, 72); } }
+        Color Acc { get { return Enabled ? Accent : Skin.Disabled; } }
         protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
         public event EventHandler ValueChanged;
         float value;
@@ -554,29 +520,16 @@ namespace Nutz
             float y = tr.Top + (1 - (value - Min) / Span) * tr.Height;
             float fs = Math.Max(9, Math.Min(Width * 0.36f, Height * 0.045f));
 
-            using (var path = Theme.Round(tr, tr.Width / 2))
-            using (var b = new SolidBrush(Theme.Track)) g.FillPath(b, path);
+            int seed = System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this);
+            Skin.SliderTrack(g, tr, seed);
             using (var p = new Pen(Theme.A(Theme.Dim, 60))) g.DrawLine(p, 2, zeroY, Width - 2, zeroY);
 
             if (value != 0)
-            {
-                var bar = new RectangleF(tr.X, Math.Min(y, zeroY), tr.Width, Math.Abs(y - zeroY));
-                for (int i = 3; i >= 1; i--)
-                    using (var b = new SolidBrush(Theme.A(Acc, 26)))
-                        g.FillRectangle(b, RectangleF.Inflate(bar, i * tr.Width * 0.45f, 0));
-                using (var b = new SolidBrush(Acc)) g.FillRectangle(b, bar);
-            }
+                Skin.Bar(g, new RectangleF(tr.X, Math.Min(y, zeroY), tr.Width, Math.Abs(y - zeroY)), Acc, tr.Width * 0.45f, seed);
 
-            // Tirador de cristal
+            // Tirador (según el estilo de los controles)
             float th = Math.Max(9, Width * 0.38f), tw = Math.Max(14, Width * 0.78f);
-            var thumb = new RectangleF(Width / 2f - tw / 2, y - th / 2, tw, th);
-            using (var path = Theme.Round(thumb, th * 0.35f))
-            {
-                using (var lb = new LinearGradientBrush(thumb, Color.FromArgb(235, 96, 106, 100), Color.FromArgb(245, 18, 21, 19), 90f))
-                    g.FillPath(lb, path);
-                using (var p = new Pen(value != 0 || hover ? Acc : Theme.A(Color.White, 120), 1.2f)) g.DrawPath(p, path);
-            }
-            using (var p = new Pen(Theme.A(Color.White, 150), 1)) g.DrawLine(p, thumb.X + 3, thumb.Y + 2, thumb.Right - 3, thumb.Y + 2);
+            Skin.Thumb(g, new RectangleF(Width / 2f - tw / 2, y - th / 2, tw, th), Acc, value != 0 || hover, seed);
 
             string v = value == 0 ? "0" : (value > 0 ? "+" : "") + value.ToString("0.#");
             using (var b = new SolidBrush(value == 0 ? Theme.Dim : Acc))
@@ -679,18 +632,8 @@ namespace Nutz
         {
             var g = e.Graphics;
             Theme.Prepare(g);
-            g.Clear(Theme.Back);
-            var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            using (var path = Theme.Round(r, 10))
-            {
-                using (var lb = new LinearGradientBrush(new RectangleF(0, 0, Width, Height + 1), Theme.PanelTop, Theme.PanelBottom, 90f))
-                    g.FillPath(lb, path);
-                using (var p = new Pen(Theme.Border)) g.DrawPath(p, path);
-            }
-            for (int i = 3; i >= 1; i--)
-                using (var p = new Pen(Theme.A(Accent, 30), 2 + i * 2)) g.DrawLine(p, 14, 1, Width - 14, 1);
-            using (var p = new Pen(Accent, 2)) g.DrawLine(p, 14, 1, Width - 14, 1);
-            using (var b = new SolidBrush(Accent)) g.DrawString(Title, Theme.Font(14, true), b, 14, 9);
+            Skin.Panel(g, Width, Height, Accent, System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this));
+            using (var b = new SolidBrush(Skin.Readable(Accent))) g.DrawString(L.T(Title), Theme.Font(14, true), b, 14, 9);
             if (Highlight != null && Highlight.Visible && Highlight.Parent == this)
             {
                 var hr = RectangleF.Inflate(Highlight.Bounds, 4, 4);
@@ -737,18 +680,9 @@ namespace Nutz
             var r = new RectangleF(3, 3, Width - 7, Height - 7);
             Color acc = Enabled ? Accent : Theme.Dim;
             bool lit = Checked || down;
-            using (var path = Theme.Round(r, 7))
-            {
-                if (lit || hover)
-                    for (int i = 3; i >= 1; i--)
-                        using (var p = new Pen(Theme.A(acc, lit ? 40 : 22), i * 2.2f)) g.DrawPath(p, path);
-                using (var lb = new LinearGradientBrush(new RectangleF(0, 0, Width, Height),
-                        lit ? Theme.A(acc, 90) : Color.FromArgb(44, 49, 46), lit ? Theme.A(acc, 40) : Color.FromArgb(22, 25, 23), 90f))
-                    g.FillPath(lb, path);
-                using (var p = new Pen(acc, 1.4f)) g.DrawPath(p, path);
-            }
-            using (var b = new SolidBrush(lit ? Color.White : Enabled ? Theme.Text : Theme.Dim))
-                g.DrawString(Text, Theme.Font(FontPx, true), b, r, Theme.Center);
+            Color tc = Skin.Button(g, r, acc, lit, hover, Enabled, System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this));
+            using (var b = new SolidBrush(tc))
+                g.DrawString(L.T(Text), Theme.Font(FontPx, true), b, r, Theme.Center);
         }
     }
 }

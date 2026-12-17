@@ -40,12 +40,13 @@ namespace Nutz
                 kLp.ValueChanged += (s, e) => UpdateHpRange();
                 lblType = new Label { Text = "TIPO DE FILTRO", AutoSize = false, BackColor = Color.Transparent, ForeColor = Theme.Dim,
                                       Font = Theme.Font(11, true), TextAlign = ContentAlignment.MiddleLeft };
+                L.Bind(lblType, "TIPO DE FILTRO");
                 btnBand = new NeonButton { Text = "PASA BANDA", Accent = accent, Toggle = true, Checked = true, FontPx = 11 };
                 btnIndep = new NeonButton { Text = "INDEPENDIENTES", Accent = accent, Toggle = true, FontPx = 11 };
                 btnBand.Click += (s, e) => SetType(DspParams.FilterBandPass);
                 btnIndep.Click += (s, e) => SetType(DspParams.FilterIndependent);
-                f.tips.SetToolTip(btnBand, "Pasa banda: SWEEP (centro) y WIDE (ancho).");
-                f.tips.SetToolTip(btnIndep, "Independientes: pasa altos y pasa bajos por separado.");
+                L.Tip(f.tips, btnBand, () => L.T("Pasa banda: SWEEP (centro) y WIDE (ancho)."));
+                L.Tip(f.tips, btnIndep, () => L.T("Independientes: pasa altos y pasa bajos por separado."));
                 Sec.Controls.AddRange(new Control[] { lblType, btnBand, btnIndep });
                 kGain = f.AddKnob(Sec, idPrefix + "gain", "GANANCIA", -15, 30, 0.5f, 0, Db, "Nivel " + what + " (hasta +30 dB).");
                 btnOn = new NeonButton { Text = "ON", Accent = accent, Toggle = true, Checked = true, FontPx = 12 };
@@ -56,7 +57,7 @@ namespace Nutz
                 Cfg.Changed += (s, e) => { ApplyRanges(); f.ParamsChanged(); };
                 btnCfg = new NeonButton { Text = "⚙", Accent = accent, FontPx = 15 };
                 btnCfg.Click += (s, e) => f.ShowPopup(Cfg);
-                f.tips.SetToolTip(btnCfg, "Configuración: frecuencia tope y pendiente máxima");
+                L.Tip(f.tips, btnCfg, () => L.T("Configuración: frecuencia tope y pendiente máxima"));
                 Sec.Controls.Add(btnCfg);
                 UpdateTypeUi();
             }
@@ -99,7 +100,7 @@ namespace Nutz
                 UpdateHpRange();
                 foreach (var v in new[] { vL, vR }) { float x = v.Value; v.Max = smax; v.Value = Math.Min(x, smax); v.Invalidate(); }
                 kSweep.Invalidate(); kWide.Invalidate(); kLp.Invalidate();
-                f.tips.SetToolTip(kSweep, "Centro del pasa banda (0–" + top.ToString("0") + " Hz).");
+                L.Tip(f.tips, kSweep, () => L.T("Centro del pasa banda (0–") + top.ToString("0") + L.T(" Hz)."));
             }
 
             /// <summary>Lee los controles y los guarda en b.</summary>

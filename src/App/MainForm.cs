@@ -96,7 +96,7 @@ namespace Nutz
             try { shared = SharedState.Open(true); }
             catch (Exception ex)
             {
-                MessageBox.Show("No se pudo abrir " + SharedState.FilePath + ":\n" + ex.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(L.T("No se pudo abrir") + " " + SharedState.FilePath + ":\n" + ex.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             LoadFromShared();
             LoadVizSettings();
@@ -112,6 +112,8 @@ namespace Nutz
             statusTimer.Start();
             UpdateStatus();
             DoLayout();
+            InitAppearance();
+            UpdateTopBarColors();
             InitKeyNav();
         }
 
@@ -139,7 +141,7 @@ namespace Nutz
             btnReset = new NeonButton { Text = "Valores de fábrica", Accent = Theme.Dim, FontPx = 11.5f };
             btnReset.Click += (s, e) =>
             {
-                if (MessageBox.Show(this, "¿Restablecer todos los controles de sonido?", AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                if (MessageBox.Show(this, L.T("¿Restablecer todos los controles de sonido?"), AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                     ApplyParams(new DspParams());
             };
             Controls.AddRange(new Control[] { btnSave, btnLoad, btnReset });
@@ -147,11 +149,12 @@ namespace Nutz
             meterIn = new LevelMeter { Label = "IN" };
             meterOut = new LevelMeter { Label = "OUT" };
             lblCpu = new CpuMeter();
-            tips.SetToolTip(lblCpu, "Carga del DSP: parte del tiempo de cada bloque de audio que usa Nutʒ (media · pico).\n" +
-                "Si se acerca al 100 % el audio puede cortarse. 'tarde' = bloques que no llegaron a tiempo.");
+            L.Tip(tips, lblCpu, () => L.T("Carga del DSP: parte del tiempo de cada bloque de audio que usa Nutʒ (media · pico).\n") +
+                L.T("Si se acerca al 100 % el audio puede cortarse. 'tarde' = bloques que no llegaron a tiempo."));
             Controls.Add(lblCpu);
             Controls.Add(meterIn);
             Controls.Add(meterOut);
+            BuildAppearanceButtons();
         }
 
         Section AddSection(string key, string title, Color accent)
@@ -160,7 +163,7 @@ namespace Nutz
             Controls.Add(sec);
             var sw = new ColorSwatch { Color = accent };
             sw.ColorChanged += (s, e) => SetSectionColor(sec, sw.Color, true);
-            tips.SetToolTip(sw, "Color de esta sección");
+            L.Tip(tips, sw, () => L.T("Color de esta sección"));
             sec.Controls.Add(sw);
             swatches[sec] = sw;
             return sec;
@@ -173,7 +176,7 @@ namespace Nutz
             k.Value = def;
             k.ValueChanged += (s, e) => ParamsChanged();
             k.MouseUp += (s, e) => { if (e.Button == MouseButtons.Right) PickKnobColor(k); };
-            tips.SetToolTip(k, tip + "\nArrastra (Shift = fino) · rueda · clic en el número = escribir · doble clic = por defecto · clic derecho = color");
+            L.Tip(tips, k, () => L.T(tip) + L.T("\nArrastra (Shift = fino) · rueda · clic en el número = escribir · doble clic = por defecto · clic derecho = color"));
             parent.Controls.Add(k);
             return k;
         }
@@ -201,7 +204,8 @@ namespace Nutz
                 int mode = ButtonModes[i];
                 var b = new NeonButton { Text = names[i], Accent = secGen.Accent, FontPx = 13 };
                 b.Click += (s, e) => SetMode(mode);
-                tips.SetToolTip(b, modeTips[i]);
+                string mt = modeTips[i];
+                L.Tip(tips, b, () => L.T(mt));
                 secGen.Controls.Add(b);
                 modeButtons[i] = b;
             }
@@ -216,7 +220,7 @@ namespace Nutz
             sFine.Value = 0;
             sFine.ValueChanged += (s, e) => ParamsChanged();
             sFine.MouseUp += (s, e) => { if (e.Button == MouseButtons.Right) PickKnobColor(sFine); };
-            tips.SetToolTip(sFine, "Afinación del sub: -12 semitonos ±1 (PITCH y SINTE).\nArrastra · rueda · clic en el número = escribir · doble clic = -12 exacto.");
+            L.Tip(tips, sFine, () => L.T("Afinación del sub: -12 semitonos ±1 (PITCH y SINTE).\nArrastra · rueda · clic en el número = escribir · doble clic = -12 exacto."));
             secGen.Controls.Add(sFine);
 
             kDetect = AddKnob(secGen, "detect", "DETECCIÓN", 80, 400, 5, 250, Hz,
@@ -224,23 +228,24 @@ namespace Nutz
 
             btnGenCfg = new NeonButton { Text = "⚙", Accent = secGen.Accent, FontPx = 15 };
             btnGenCfg.Click += (s, e) => ShowPopup(genForm);
-            tips.SetToolTip(btnGenCfg, "Configuración del generador: grano, estabilizador, ataque, liberación y alinear fase");
+            L.Tip(tips, btnGenCfg, () => L.T("Configuración del generador: grano, estabilizador, ataque, liberación y alinear fase"));
             secGen.Controls.Add(btnGenCfg);
 
             // ventana emergente con el resto de controles del generador
             genForm = new Form
             {
-                Text = "Generador de subgraves — configuración", BackColor = Theme.Back, ForeColor = Theme.Text,
+                BackColor = Theme.Back, ForeColor = Theme.Text,
                 FormBorderStyle = FormBorderStyle.FixedToolWindow, StartPosition = FormStartPosition.CenterParent,
                 ShowInTaskbar = false, ClientSize = new Size(600, 250)
             };
+            L.Bind(genForm, "Generador de subgraves — configuración");
             genForm.FormClosing += (s, e) => { if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; genForm.Hide(); } };
             secGenCfg = new Section { Title = "GENERADOR · CONFIGURACIÓN", Accent = secGen.Accent, Name = "gencfg", Bounds = new Rectangle(10, 10, 580, 230) };
             genForm.Controls.Add(secGenCfg);
 
             btnAlign = new NeonButton { Text = "ALINEAR FASE", Accent = secGen.Accent, Toggle = true, Checked = true, FontPx = 12 };
             btnAlign.Click += (s, e) => ParamsChanged();
-            tips.SetToolTip(btnAlign, "Solo PITCH: alinea la onda de cada grano con el anterior para que no se cancelen (elimina el vaivén).");
+            L.Tip(tips, btnAlign, () => L.T("Solo PITCH: alinea la onda de cada grano con el anterior para que no se cancelen (elimina el vaivén)."));
             secGenCfg.Controls.Add(btnAlign);
             btnAlign.SetBounds(580 - 160, 4, 150, 30);
 
@@ -270,25 +275,25 @@ namespace Nutz
             voiceTopForm.Changed += (s, e) => { ApplyVoiceRanges(); ParamsChanged(); };
             btnVoiceTop = new NeonButton { Text = "⚙", Accent = secVoice.Accent, FontPx = 15 };
             btnVoiceTop.Click += (s, e) => ShowPopup(voiceTopForm);
-            tips.SetToolTip(btnVoiceTop, "Configuración: frecuencia tope y pendiente máxima");
+            L.Tip(tips, btnVoiceTop, () => L.T("Configuración: frecuencia tope y pendiente máxima"));
             secVoice.Controls.Add(btnVoiceTop);
 
             secMaster = AddSection("master", "MASTER", Theme.Lime);
             kMaster = AddKnob(secMaster, "master", "VOLUMEN", -30, 6, 0.5f, 0, Db, "Volumen general.");
             btnAntiClip = new NeonButton { Text = "AJUSTAR SIN CLIPPING", Accent = secMaster.Accent, FontPx = 12 };
             btnAntiClip.Click += (s, e) => AutoMaster();
-            tips.SetToolTip(btnAntiClip, "Ajusta el VOLUMEN al máximo posible sin que los picos (sobre todo del bajo)\nsuperen 0 dBFS, según lo que ha sonado en los últimos 10 segundos.");
+            L.Tip(tips, btnAntiClip, () => L.T("Ajusta el VOLUMEN al máximo posible sin que los picos (sobre todo del bajo)\nsuperen 0 dBFS, según lo que ha sonado en los últimos 10 segundos."));
             btnLimiter = new NeonButton { Text = "LIMITADOR", Accent = secMaster.Accent, Toggle = true, Checked = true, FontPx = 12 };
             btnLimiter.Click += (s, e) => ParamsChanged();
-            tips.SetToolTip(btnLimiter, "Encendido: limitador limpio, evita la distorsión.\nApagado: saturador a toda potencia (distorsiona como un amplificador forzado).");
+            L.Tip(tips, btnLimiter, () => L.T("Encendido: limitador limpio, evita la distorsión.\nApagado: saturador a toda potencia (distorsiona como un amplificador forzado)."));
             btnLimSettings = new NeonButton { Text = "⚙", Accent = secMaster.Accent, FontPx = 15 };
             btnLimSettings.Click += (s, e) => ShowPopup(limForm);
-            tips.SetToolTip(btnLimSettings, "Ajustes del limitador");
+            L.Tip(tips, btnLimSettings, () => L.T("Ajustes del limitador"));
             ledClip = new Led { Label = "!" };
-            tips.SetToolTip(ledClip, "Clipping: se enciende cuando la señal pasa del límite.\n" +
-                "Rojo = hay distorsión (limitador apagado: el saturador está recortando).\n" +
-                "Ámbar = la señal pasa de 0 dBFS pero el limitador encendido la contiene (sin distorsión).\n" +
-                "Usa AJUSTAR SIN CLIPPING para corregirlo.");
+            L.Tip(tips, ledClip, () => L.T("Clipping: se enciende cuando la señal pasa del límite.\n") +
+                L.T("Rojo = hay distorsión (limitador apagado: el saturador está recortando).\n") +
+                L.T("Ámbar = la señal pasa de 0 dBFS pero el limitador encendido la contiene (sin distorsión).\n") +
+                L.T("Usa AJUSTAR SIN CLIPPING para corregirlo."));
             secMaster.Controls.Add(ledClip);
             lblGr = new Label { AutoSize = false, BackColor = Color.Transparent, ForeColor = Theme.Dim, Font = Theme.Font(11.5f, true), TextAlign = ContentAlignment.MiddleLeft };
             secMaster.Controls.AddRange(new Control[] { btnAntiClip, btnLimiter, btnLimSettings, lblGr });
@@ -307,7 +312,7 @@ namespace Nutz
             float vh = kVHpF.Value;
             kVHpF.Max = vt; kVHpF.Value = Math.Min(vh, vt); kVHpF.Invalidate();
             { float x = vVHpS.Value; vVHpS.Max = vs; vVHpS.Value = Math.Min(x, vs); vVHpS.Invalidate(); }
-            tips.SetToolTip(kVHpF, "Pasa altos de la señal original (0–" + vt.ToString("0") + " Hz, 0 = apagado).");
+            L.Tip(tips, kVHpF, () => L.T("Pasa altos de la señal original (0–") + vt.ToString("0") + L.T(" Hz, 0 = apagado)."));
         }
 
         VSlider AddVSlider(Section sec, string id, string title, string tip, float def = 24)
@@ -316,7 +321,7 @@ namespace Nutz
             v.Value = def;
             v.ValueChanged += (s, e) => ParamsChanged();
             v.MouseUp += (s, e) => { if (e.Button == MouseButtons.Right) PickKnobColor(v); };
-            tips.SetToolTip(v, tip + "\nArrastra · rueda · clic en el número = escribir · doble clic = por defecto · clic derecho = color\n(pendiente máxima ajustable en ⚙)");
+            L.Tip(tips, v, () => L.T(tip) + L.T("\nArrastra · rueda · clic en el número = escribir · doble clic = por defecto · clic derecho = color\n(pendiente máxima ajustable en ⚙)"));
             sec.Controls.Add(v);
             return v;
         }
@@ -332,11 +337,11 @@ namespace Nutz
             btnViz = new NeonButton { Text = "VISUALIZADOR", Accent = secGraph.Accent, Toggle = true, FontPx = 11.5f };
             btnCurves.Click += (s, e) => SetVizMode(false);
             btnViz.Click += (s, e) => SetVizMode(true);
-            tips.SetToolTip(btnCurves, "Curvas de respuesta: bajos, voces, EQ y resultado.");
-            tips.SetToolTip(btnViz, "Visualizador de 32 bandas de la música que está sonando, en tiempo real.");
+            L.Tip(tips, btnCurves, () => L.T("Curvas de respuesta: bajos, voces, EQ y resultado."));
+            L.Tip(tips, btnViz, () => L.T("Visualizador de 32 bandas de la música que está sonando, en tiempo real."));
             btnVizCfg = new NeonButton { Text = "⚙", Accent = secGraph.Accent, FontPx = 15, Visible = false };
             btnVizCfg.Click += (s, e) => ShowPopup(vizForm);
-            tips.SetToolTip(btnVizCfg, "Movimiento de las barras: subida, caída, rango, ganancia y picos");
+            L.Tip(tips, btnVizCfg, () => L.T("Movimiento de las barras: subida, caída, rango, ganancia y picos"));
             secGraph.Controls.AddRange(new Control[] { btnCurves, btnViz, btnVizCfg });
             vizForm = new VizForm(secGraph.Accent);
             vizForm.Changed += (s, e) => { ApplyVizSettings(); SaveVizSettings(); };
@@ -355,7 +360,7 @@ namespace Nutz
             {
                 var b = new NeonButton { Text = text, Accent = secEq.Accent, FontPx = 11 };
                 b.Click += (s, e) => FlatRange(lo, hi);
-                tips.SetToolTip(b, tip);
+                L.Tip(tips, b, () => L.T(tip));
                 secEq.Controls.Add(b);
                 return b;
             };
@@ -364,11 +369,11 @@ namespace Nutz
             btnFlatHigh = flat("AGUDOS PLANOS", 2000, 1e9, "Pone a 0 dB todas las bandas por encima de 2 kHz.");
             btnEqOn = new NeonButton { Text = "ON", Accent = secEq.Accent, Toggle = true, Checked = true, FontPx = 12 };
             btnEqOn.Click += (s, e) => { btnEqOn.Text = btnEqOn.Checked ? "ON" : "OFF"; UpdateEqUi(); ParamsChanged(); };
-            tips.SetToolTip(btnEqOn, "Enciende o apaga el ecualizador de 32 bandas\n(los valores de las bandas se conservan).");
+            L.Tip(tips, btnEqOn, () => L.T("Enciende o apaga el ecualizador de 32 bandas\n(los valores de las bandas se conservan)."));
             secEq.Controls.Add(btnEqOn);
             btnEqCfg = new NeonButton { Text = "⚙", Accent = secEq.Accent, FontPx = 15 };
             btnEqCfg.Click += (s, e) => ShowPopup(eqGainForm);
-            tips.SetToolTip(btnEqCfg, "Configuración del EQ: número de bandas, ganancia máxima, tipo de refuerzo y deslizadores");
+            L.Tip(tips, btnEqCfg, () => L.T("Configuración del EQ: número de bandas, ganancia máxima, tipo de refuerzo y deslizadores"));
             secEq.Controls.Add(btnEqCfg);
             eqGainForm = new EqGainForm(secEq.Accent);
             btnBands = eqGainForm.BandBtns;   // 8 / 16 / 32 están en la ventana de configuración
@@ -378,7 +383,7 @@ namespace Nutz
                 btnBands[i].Click += (s, e) => SetEqBands(n);
             }
             eqGainForm.Changed += (s, e) => { ApplyEqRange(); ParamsChanged(); };
-            tips.SetToolTip(btnEqCfg, "Configuración del EQ: ganancia máxima, tipo de refuerzo y comportamiento de los deslizadores");
+            L.Tip(tips, btnEqCfg, () => L.T("Configuración del EQ: ganancia máxima, tipo de refuerzo y comportamiento de los deslizadores"));
             UpdateEqBandsUi();
         }
 
@@ -568,7 +573,7 @@ namespace Nutz
             // con poco ancho, título corto para no tapar los botones
             secEq.Title = secEq.Width > 0 && secEq.Width < 560 ? "EQ · " + n : (secEq.Width < 720 ? "EQ  ·  " : "ECUALIZADOR  ·  ") + n + " BANDAS";
             secEq.Invalidate();
-            tips.SetToolTip(btnEqOn, "Enciende o apaga el ecualizador de " + n + " bandas\n(los valores de las bandas se conservan).");
+            L.Tip(tips, btnEqOn, () => L.T("Enciende o apaga el ecualizador de ") + n + L.T(" bandas\n(los valores de las bandas se conservan)."));
         }
 
         // ------------------------------------------------------------------ colores
@@ -605,7 +610,25 @@ namespace Nutz
             if (sec == secMaster && limForm != null) limForm.SetAccent(c);
             if (sec == secGen && secGenCfg != null) PopupColors.Apply(secGenCfg, c);
             uiColors["section." + sec.Name] = c;
+            UpdateTopBarColors();
             if (save) SaveUiColors();
+        }
+
+        /// <summary>
+        /// Los botones de la barra superior toman los colores del preset (de las secciones):
+        /// ACTIVAR = generador, BYPASS = voces, presets = master, valores de fábrica = graves,
+        /// TEMAS e IDIOMA = respuesta.
+        /// </summary>
+        void UpdateTopBarColors()
+        {
+            if (btnThemes == null || secGen == null || secVoice == null || secMaster == null || secGraph == null || gravesUi == null) return;
+            if (Eapo.Installed) btnActivate.Accent = secGen.Accent;
+            barTab.Accent = secGraph.Accent; barTab.Invalidate();
+            btnBypass.Accent = secVoice.Accent;
+            btnSave.Accent = btnLoad.Accent = secMaster.Accent;
+            btnReset.Accent = gravesUi.Sec.Accent;
+            btnThemes.Accent = btnLang.Accent = secGraph.Accent;
+            foreach (var b in new[] { btnActivate, btnBypass, btnSave, btnLoad, btnReset, btnThemes, btnLang }) b.Invalidate();
         }
 
         void PickKnobColor(Control ctl)
@@ -684,8 +707,12 @@ namespace Nutz
         {
             int W = ClientSize.Width, H = ClientSize.Height;
             if (W < 100 || H < 100) return;
-            const int m = 14, gap = 12, topH = 92;
+            const int m = 14, gap = 12;
+            // barra superior visible: 92 px + pestaña; oculta: solo la pestaña
+            int topH = topHidden ? 18 : 106;
             SuspendLayout();
+            barTab.SetBounds(W / 2 - 46, topH - 16, 92, 16);
+            barTab.BringToFront();
 
             // Barra superior
             int right = W - m;
@@ -699,9 +726,12 @@ namespace Nutz
             btnLoad.SetBounds(right - pw, 34, pw, 28);
             btnReset.SetBounds(right - pw, 62, pw, 28);
             right -= pw + 6;
-            btnBypass.SetBounds(right - 104, 18, 104, 50);
+            // ACTIVAR y BYPASS arriba; TEMAS e IDIOMA debajo de ellos
+            btnBypass.SetBounds(right - 104, 6, 104, 44);
+            btnLang.SetBounds(right - 104, 54, 104, 34);
             right -= 104 + 6;
-            btnActivate.SetBounds(right - 214, 18, 214, 50);
+            btnActivate.SetBounds(right - 214, 6, 214, 44);
+            btnThemes.SetBounds(right - 214, 54, 214, 34);
             right -= 214 + gap;
             int logoW = 300;
             lblStatus.SetBounds(m + logoW, 14, Math.Max(50, right - m - logoW), 30);
@@ -834,6 +864,7 @@ namespace Nutz
             var g = e.Graphics;
             Theme.Prepare(g);
             // logo: emblema (nuez sobre onda senoidal) + "Nutʒ DSP"
+            if (topHidden) return;   // barra superior oculta: sin logo
             Logo.DrawEmblem(g, new RectangleF(8, 6, 84, 84));
             var f = Theme.Font(40, true);
             float tx = 96, ty = 4;
@@ -846,7 +877,7 @@ namespace Nutz
             using (var b = new SolidBrush(Logo.Brown)) g.DrawString(Logo.Name, f, b, tx, ty);
             float nameW = g.MeasureString(Logo.Name, f, PointF.Empty, StringFormat.GenericTypographic).Width;
             using (var b = new SolidBrush(Logo.Blue)) g.DrawString("DSP", Theme.Font(40, false), b, tx + nameW + 10, ty);
-            using (var b = new SolidBrush(Theme.Dim)) g.DrawString("restaurador de bajos", Theme.Font(12.5f, false), b, tx + 3, 60);
+            using (var b = new SolidBrush(Theme.Dim)) g.DrawString(L.T("restaurador de bajos"), Theme.Font(12.5f, false), b, tx + 3, 60);
         }
 
         // ------------------------------------------------------------------ parámetros
@@ -974,35 +1005,35 @@ namespace Nutz
             Color color;
             if (!installed)
             {
-                status = "✖  Falta Equalizer APO";
-                hint = "Nutʒ DSP se integra en Windows mediante Equalizer APO (gratuito). Instálalo y vuelve a abrir Nutʒ DSP.";
+                status = L.T("✖  Falta Equalizer APO");
+                hint = L.T("Nutʒ DSP se integra en Windows mediante Equalizer APO (gratuito). Instálalo y vuelve a abrir Nutʒ DSP.");
                 color = Theme.Red;
                 btnActivate.Text = "DESCARGAR EQUALIZER APO";
             }
             else if (!active)
             {
-                status = "○  Desactivado";
-                hint = "Pulsa ACTIVAR EN WINDOWS y todo el audio del sistema pasará por Nutʒ DSP.";
+                status = L.T("○  Desactivado");
+                hint = L.T("Pulsa ACTIVAR EN WINDOWS y todo el audio del sistema pasará por Nutʒ DSP.");
                 color = Theme.Dim;
                 btnActivate.Text = "ACTIVAR EN WINDOWS";
             }
             else if (processing)
             {
-                status = "●  Procesando  ·  " + shared.SampleRate + " Hz";
-                hint = P.Bypass ? "BYPASS activo: estás escuchando el sonido original." :
-                       "Cambios al instante. Puedes cerrar esta ventana: el procesado sigue activo.";
+                status = "●  " + L.T("Procesando") + "  ·  " + shared.SampleRate + " Hz";
+                hint = P.Bypass ? L.T("BYPASS activo: estás escuchando el sonido original.") :
+                       L.T("Cambios al instante. Puedes cerrar esta ventana: el procesado sigue activo.");
                 color = P.Bypass ? Theme.Amber : Theme.Green;
                 btnActivate.Text = "DESACTIVAR";
             }
             else
             {
-                status = "●  Activo  ·  esperando audio";
-                hint = "Reproduce algo. Si no reacciona, revisa el Configurator de Equalizer APO.";
+                status = L.T("●  Activo  ·  esperando audio");
+                hint = L.T("Reproduce algo. Si no reacciona, revisa el Configurator de Equalizer APO.");
                 color = Theme.Lime;
                 btnActivate.Text = "DESACTIVAR";
             }
             btnActivate.Checked = active;
-            btnActivate.Accent = installed ? Theme.Green : Theme.Amber;
+            btnActivate.Accent = installed ? (secGen != null ? secGen.Accent : Theme.Green) : Theme.Amber;
             btnActivate.Invalidate();
             if (lblStatus.Text != status) lblStatus.Text = status;
             if (lblStatus.ForeColor != color) lblStatus.ForeColor = color;
@@ -1035,11 +1066,11 @@ namespace Nutz
             grDisplay = Math.Min(mg, grDisplay + (1 - grDisplay) * 0.15f);
             string gr;
             Color gc;
-            if (!P.LimOn) { gr = "Saturador (limitador apagado)"; gc = Theme.Dim; }
+            if (!P.LimOn) { gr = L.T("Saturador (limitador apagado)"); gc = Theme.Dim; }
             else
             {
                 double db = 20 * Math.Log10(Math.Max(grDisplay, 1e-4));
-                gr = db < -0.05 ? "Reducción  " + db.ToString("0.0") + " dB" : "Reducción  0.0 dB";
+                gr = L.T("Reducción") + "  " + (db < -0.05 ? db.ToString("0.0") : "0.0") + " dB";
                 gc = db < -6 ? Theme.Red : db < -1 ? Theme.Amber : Theme.Dim;
             }
             if (lblGr.Text != gr) lblGr.Text = gr;
@@ -1050,8 +1081,8 @@ namespace Nutz
 
         /// <summary>Medidor de CPU (debajo de IN/OUT): se actualiza cada medio segundo.</summary>
         int cpuTipTick;
-        const string CpuTip = "Carga del DSP: parte del tiempo de cada bloque de audio que usa Nutʒ.\n" +
-            "Barra = media · marca blanca = pico. Si se acerca al 100 % el audio puede cortarse.";
+        const string CpuTipA = "Carga del DSP: parte del tiempo de cada bloque de audio que usa Nutʒ.\n",
+                     CpuTipB = "Barra = media · marca blanca = pico. Si se acerca al 100 % el audio puede cortarse.";
 
         void UpdateCpu()
         {
@@ -1068,8 +1099,8 @@ namespace Nutz
                 float a = cpuAccN > 0 ? cpuAvgAcc / cpuAccN : 0;
                 int lateNow = late - cpuLate0;
                 lblCpu.Set(a, cpuMaxAcc, lateNow > 0);
-                string t = "CPU " + (a * 100).ToString("0.0") + " %  ·  pico " + (cpuMaxAcc * 100).ToString("0.0") + " %" + (lateNow > 0 ? "  ·  " + lateNow + " bloques tarde" : "");
-                if (Environment.TickCount - cpuTipTick > 1000) { cpuTipTick = Environment.TickCount; tips.SetToolTip(lblCpu, t + "\n" + CpuTip); }
+                string t = "CPU " + (a * 100).ToString("0.0") + " %  ·  " + L.T("pico") + " " + (cpuMaxAcc * 100).ToString("0.0") + " %" + (lateNow > 0 ? "  ·  " + lateNow + " " + L.T("bloques tarde") : "");
+                if (Environment.TickCount - cpuTipTick > 1000) { cpuTipTick = Environment.TickCount; L.Tip(tips, lblCpu, () => t + "\n" + L.T(CpuTipA) + L.T(CpuTipB)); }
                 cpuAvgAcc = 0; cpuMaxAcc = 0; cpuAccN = 0;
             }
             else lblCpu.Set(-1, 0, false);
@@ -1081,16 +1112,16 @@ namespace Nutz
             float peak = peakHistory.Max();
             if (peak < 1e-4f)
             {
-                Flash("Reproduce música unos segundos y vuelve a pulsar AJUSTAR SIN CLIPPING.", 5000);
+                Flash(L.T("Reproduce música unos segundos y vuelve a pulsar AJUSTAR SIN CLIPPING."), 5000);
                 return;
             }
             double peakDb = 20 * Math.Log10(peak);
             double target = Math.Floor((-peakDb - 0.3) * 2) / 2;   // 0,3 dB de margen, pasos de 0,5 dB hacia abajo
             double applied = Math.Max(kMaster.Min, Math.Min(kMaster.Max, target));
             kMaster.Value = (float)applied;
-            string msg = "Pico antes del master: " + peakDb.ToString("+0.0;-0.0") + " dBFS  →  VOLUMEN " + applied.ToString("+0.0;-0.0") + " dB";
-            if (applied > target + 0.01) msg += "  (al mínimo: baja la GANANCIA del bajo)";
-            else if (applied < target - 0.01) msg += "  (al máximo permitido)";
+            string msg = L.T("Pico antes del master:") + " " + peakDb.ToString("+0.0;-0.0") + " dBFS  →  " + L.T("VOLUMEN") + " " + applied.ToString("+0.0;-0.0") + " dB";
+            if (applied > target + 0.01) msg += "  " + L.T("(al mínimo: baja la GANANCIA del bajo)");
+            else if (applied < target - 0.01) msg += "  " + L.T("(al máximo permitido)");
             Flash(msg, 6000);
         }
 
@@ -1194,7 +1225,7 @@ namespace Nutz
                     p.EqOn = get("eqOn", 1) != 0;
                     ApplyParams(p);
                 }
-                catch (Exception ex) { MessageBox.Show(this, "No se pudo leer el preset: " + ex.Message, AppName); }
+                catch (Exception ex) { MessageBox.Show(this, L.T("No se pudo leer el preset:") + " " + ex.Message, AppName); }
             }
         }
 

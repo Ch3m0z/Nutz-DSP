@@ -18,10 +18,12 @@ namespace Nutz
             {
                 if (!created)
                 {
-                    MessageBox.Show("Nutʒ DSP ya está abierto.", "Nutʒ DSP");
+                    Appearance.LoadEarly();
+                    MessageBox.Show(L.T("Nutʒ DSP ya está abierto."), "Nutʒ DSP");
                     return;
                 }
                 Migration.Run();   // OctaBass DSP → Nutʒ DSP (solo actúa la primera vez)
+                Appearance.LoadEarly();   // idioma, modo claro/oscuro y estilo antes de crear la ventana
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Application.Run(new MainForm());

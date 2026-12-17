@@ -122,7 +122,7 @@ namespace Nutz
             Theme.Prepare(g);
             float labH = 16;
             var r = new RectangleF(34, 8, Width - 42, Height - 8 - labH - 4);
-            using (var b = new SolidBrush(Color.FromArgb(10, 12, 11))) g.FillRectangle(b, r);
+            using (var b = new SolidBrush(Theme.PlotBack)) g.FillRectangle(b, r);
             // rejilla en dB
             using (var p = new Pen(Theme.A(Theme.Dim, 50), 1))
             using (var tb = new SolidBrush(Theme.Dim))
@@ -186,7 +186,7 @@ namespace Nutz
 
         public VizForm(Color accent)
         {
-            Text = "Visualizador — ajustes";
+            L.Bind(this, "Visualizador — ajustes");
             BackColor = Theme.Back;
             ForeColor = Theme.Text;
             FormBorderStyle = FormBorderStyle.FixedToolWindow;
@@ -201,7 +201,7 @@ namespace Nutz
                 var k = new Knob { Title = title, Min = min, Max = max, Step = step, Default = def, Accent = accent, Format = fmt };
                 k.Value = def;
                 k.ValueChanged += fire;
-                new ToolTip().SetToolTip(k, tip + "\nClic en el número para escribirlo · doble clic = por defecto.");
+                L.Tip(null, k, () => L.T(tip) + L.T("\nClic en el número para escribirlo · doble clic = por defecto."));
                 panel.Controls.Add(k);
                 return k;
             };
@@ -216,19 +216,20 @@ namespace Nutz
             for (int i = 0; i < ks.Length; i++) ks[i].SetBounds(14 + i * 140, 44, 130, 176);
             PeaksBtn = new NeonButton { Text = "PICOS", Accent = accent, Toggle = true, Checked = true, FontPx = 12 };
             PeaksBtn.Click += fire;
-            new ToolTip().SetToolTip(PeaksBtn, "Marcas de pico sobre cada barra.");
+            L.Tip(null, PeaksBtn, () => L.T("Marcas de pico sobre cada barra."));
             PeaksBtn.SetBounds(580 - 110, 4, 100, 30);
             panel.Controls.Add(PeaksBtn);
             var lbl = new Label { Text = "BANDAS", AutoSize = false, BackColor = Color.Transparent, ForeColor = Theme.Dim,
                                   Font = Theme.Font(11, true), TextAlign = ContentAlignment.MiddleRight };
             lbl.SetBounds(180, 6, 76, 26);
+            L.Bind(lbl, "BANDAS");
             panel.Controls.Add(lbl);
             for (int i = 0; i < BandChoices.Length; i++)
             {
                 int n = BandChoices[i];
                 var b = new NeonButton { Text = n.ToString(), Accent = accent, Toggle = true, Checked = n == 32, FontPx = 12 };
                 b.Click += (s, e) => { Bands = n; fire(s, e); };
-                new ToolTip().SetToolTip(b, "Visualizador de " + n + " bandas.");
+                L.Tip(null, b, () => L.T("Visualizador de ") + n + L.T(" bandas."));
                 b.SetBounds(262 + i * 44, 4, 40, 30);
                 BandBtns[i] = b;
                 panel.Controls.Add(b);
@@ -270,7 +271,7 @@ namespace Nutz
 
         public EqGainForm(Color accent)
         {
-            Text = "Configuración de ganancia del EQ";
+            L.Bind(this, "Configuración de ganancia del EQ");
             BackColor = Theme.Back;
             ForeColor = Theme.Text;
             FormBorderStyle = FormBorderStyle.FixedToolWindow;
@@ -283,8 +284,8 @@ namespace Nutz
                                  Format = v => "±" + v.ToString("0") + " dB" };
             MaxGain.Value = 12;
             MaxGain.ValueChanged += (s, e) => { var h = Changed; if (h != null) h(this, EventArgs.Empty); };
-            new ToolTip().SetToolTip(MaxGain, "Ganancia máxima de los deslizadores del ecualizador (0 a ±100 dB).\n" +
-                "Al reducirla, las bandas que la superen se recortan.\nClic en el número para escribirla · doble clic = ±12 dB.");
+            L.Tip(null, MaxGain, () => L.T("Ganancia máxima de los deslizadores del ecualizador (0 a ±100 dB).\n") +
+                L.T("Al reducirla, las bandas que la superen se recortan.\nClic en el número para escribirla · doble clic = ±12 dB."));
             MaxGain.SetBounds(20, 84, 150, 176);
             panel.Controls.Add(MaxGain);
 
@@ -294,6 +295,7 @@ namespace Nutz
                 var l = new Label { Text = t, AutoSize = false, BackColor = Color.Transparent, ForeColor = Theme.Dim,
                                     Font = Theme.Font(11.5f, true), TextAlign = ContentAlignment.MiddleLeft };
                 l.SetBounds(200, y, 320, 22);
+                L.Bind(l, t);
                 panel.Controls.Add(l);
                 return l;
             };
@@ -301,7 +303,7 @@ namespace Nutz
             {
                 var b = new NeonButton { Text = t, Accent = accent, Toggle = true, FontPx = 12 };
                 b.SetBounds(x, y, w, 34);
-                new ToolTip().SetToolTip(b, tip);
+                L.Tip(null, b, () => L.T(tip));
                 panel.Controls.Add(b);
                 return b;
             };
