@@ -120,15 +120,16 @@ CONTROLES
              Acepta coma o punto y unidades ("45 Hz", "-48", "off").
   EQ:        arrastra, rueda del ratón, doble clic o clic derecho = 0 dB.
              El botón ON/OFF del EQ lo enciende o apaga sin perder los valores.
-             ⚙ "Configuración de ganancia del EQ": ganancia máxima de los deslizadores
+             BAJOS PLANOS / VOZ PLANA / AGUDOS PLANOS: ponen a 0 dB las bandas por debajo
+             de 200 Hz, entre 200 Hz y 2 kHz, y por encima de 2 kHz.
+             ⚙ "Configuración de ganancia del EQ": BANDAS 8 / 16 / 32 (al cambiar, la curva
+             actual se adapta; cuantas menos bandas, más anchas son), ganancia máxima de los deslizadores
              (0 a ±100 dB, por defecto ±12). Al reducirla, las bandas que la superen se recortan.
              TIPO DE REFUERZO: EXACTO = cada deslizador actúa solo en su frecuencia (picos
              estrechos); AMPLIO = también en las frecuencias vecinas, sin llegar a las de los
              siguientes deslizadores (curva más suave).
              DESLIZADORES: INDEPENDIENTES = cada uno se mueve solo; LIGADOS = al mover uno,
              sus dos vecinos se mueven la mitad.
-             Botones 8 / 16 / 32: número de bandas. Al cambiar, la curva actual se adapta
-             a las nuevas bandas (cuantas menos bandas, más anchas son).
   Presets:   se guardan en %APPDATA%\NutzDSP\Presets (*.nzp). Los presets antiguos
              (.obp, pasa bajos/pasa altos) también se cargan.
   La ventana se puede maximizar o redimensionar; todo se adapta al tamaño.

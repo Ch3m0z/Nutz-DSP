@@ -23,7 +23,8 @@ namespace Nutz
         SharedState shared;
         bool loading;
 
-        NeonButton btnActivate, btnBypass, btnSave, btnLoad, btnReset, btnFlat, btnAlign, btnEqOn;
+        NeonButton btnActivate, btnBypass, btnSave, btnLoad, btnReset, btnAlign, btnEqOn;
+        NeonButton btnFlatLow, btnFlatMid, btnFlatHigh;   // BAJOS PLANOS / VOZ PLANA / AGUDOS PLANOS
         NeonButton[] btnBands;
         NeonButton btnEqCfg;             // ⚙ del ecualizador: ganancia máxima
         EqGainForm eqGainForm;
@@ -295,7 +296,7 @@ namespace Nutz
             limForm = new LimiterForm(secMaster.Accent);
             limForm.Changed += (s, e) => ParamsChanged();
         }
-        void UpdateEqUi() { foreach (var q in eq) q.Enabled = btnEqOn.Checked; btnFlat.Enabled = btnEqOn.Checked; }
+        void UpdateEqUi() { foreach (var q in eq) q.Enabled = btnEqOn.Checked; btnFlatLow.Enabled = btnFlatMid.Enabled = btnFlatHigh.Enabled = btnEqOn.Checked; }
 
         void ShowPopup(Form f) { if (!f.Visible) f.Show(this); f.Activate(); }
 
@@ -350,34 +351,32 @@ namespace Nutz
                 eq[i].ValueChanged += (s, e) => EqMoved(idx);
                 secEq.Controls.Add(eq[i]);
             }
-            btnFlat = new NeonButton { Text = "EQ plano", Accent = secEq.Accent, FontPx = 12 };
-            btnFlat.Click += (s, e) =>
+            Func<string, double, double, string, NeonButton> flat = (text, lo, hi, tip) =>
             {
-                loading = true;
-                foreach (var s2 in eq) s2.Value = 0;
-                loading = false;
-                ParamsChanged();
+                var b = new NeonButton { Text = text, Accent = secEq.Accent, FontPx = 11 };
+                b.Click += (s, e) => FlatRange(lo, hi);
+                tips.SetToolTip(b, tip);
+                secEq.Controls.Add(b);
+                return b;
             };
-            secEq.Controls.Add(btnFlat);
+            btnFlatLow = flat("BAJOS PLANOS", 0, 200, "Pone a 0 dB todas las bandas por debajo de 200 Hz.");
+            btnFlatMid = flat("VOZ PLANA", 200, 2000, "Pone a 0 dB todas las bandas entre 200 Hz y 2 kHz.");
+            btnFlatHigh = flat("AGUDOS PLANOS", 2000, 1e9, "Pone a 0 dB todas las bandas por encima de 2 kHz.");
             btnEqOn = new NeonButton { Text = "ON", Accent = secEq.Accent, Toggle = true, Checked = true, FontPx = 12 };
             btnEqOn.Click += (s, e) => { btnEqOn.Text = btnEqOn.Checked ? "ON" : "OFF"; UpdateEqUi(); ParamsChanged(); };
             tips.SetToolTip(btnEqOn, "Enciende o apaga el ecualizador de 32 bandas\n(los valores de las bandas se conservan).");
             secEq.Controls.Add(btnEqOn);
-            btnBands = new NeonButton[BandChoices.Length];
-            for (int i = 0; i < BandChoices.Length; i++)
-            {
-                int n = BandChoices[i];
-                var b = new NeonButton { Text = n.ToString(), Accent = secEq.Accent, Toggle = true, Checked = n == 32, FontPx = 12 };
-                b.Click += (s, e) => SetEqBands(n);
-                tips.SetToolTip(b, "Ecualizador de " + n + " bandas.\nAl cambiar, la curva actual se adapta a las nuevas bandas.");
-                btnBands[i] = b;
-                secEq.Controls.Add(b);
-            }
             btnEqCfg = new NeonButton { Text = "⚙", Accent = secEq.Accent, FontPx = 15 };
             btnEqCfg.Click += (s, e) => ShowPopup(eqGainForm);
-            tips.SetToolTip(btnEqCfg, "Configuración de ganancia del EQ: ganancia máxima de los deslizadores");
+            tips.SetToolTip(btnEqCfg, "Configuración del EQ: número de bandas, ganancia máxima, tipo de refuerzo y deslizadores");
             secEq.Controls.Add(btnEqCfg);
             eqGainForm = new EqGainForm(secEq.Accent);
+            btnBands = eqGainForm.BandBtns;   // 8 / 16 / 32 están en la ventana de configuración
+            for (int i = 0; i < btnBands.Length; i++)
+            {
+                int n = BandChoices[i];
+                btnBands[i].Click += (s, e) => SetEqBands(n);
+            }
             eqGainForm.Changed += (s, e) => { ApplyEqRange(); ParamsChanged(); };
             tips.SetToolTip(btnEqCfg, "Configuración del EQ: ganancia máxima, tipo de refuerzo y comportamiento de los deslizadores");
             UpdateEqBandsUi();
@@ -510,6 +509,18 @@ namespace Nutz
             SetVizMode(mode);
         }
 
+        /// <summary>Pone a 0 dB las bandas cuya frecuencia está en [lo, hi) Hz (BAJOS / VOZ / AGUDOS PLANOS).</summary>
+        void FlatRange(double lo, double hi)
+        {
+            int n = EqCount;
+            double[] f = DspProcessor.Freqs(n);
+            loading = true;
+            for (int i = 0; i < n; i++)
+                if (f[i] >= lo && f[i] < hi) eq[i].Value = 0;
+            loading = false;
+            ParamsChanged();
+        }
+
         int EqCount { get { return DspProcessor.NormBands(P.EqBands); } }
 
         /// <summary>Cambia el número de bandas conservando la forma de la curva (interpolación en frecuencia logarítmica).</summary>
@@ -555,7 +566,7 @@ namespace Nutz
             }
             for (int i = 0; i < btnBands.Length; i++) { btnBands[i].Checked = BandChoices[i] == n; btnBands[i].Invalidate(); }
             // con poco ancho, título corto para no tapar los botones
-            secEq.Title = (secEq.Width > 0 && secEq.Width < 640 ? "EQ  ·  " : "ECUALIZADOR  ·  ") + n + " BANDAS";
+            secEq.Title = secEq.Width > 0 && secEq.Width < 560 ? "EQ · " + n : (secEq.Width < 720 ? "EQ  ·  " : "ECUALIZADOR  ·  ") + n + " BANDAS";
             secEq.Invalidate();
             tips.SetToolTip(btnEqOn, "Enciende o apaga el ecualizador de " + n + " bandas\n(los valores de las bandas se conservan).");
         }
@@ -788,11 +799,18 @@ namespace Nutz
                 eq[i].SetBounds(10 + (int)(i * sw + (sw - ew) / 2), 40, ew, eqH - 50);
                 eq[i].ShowLabel = every || i % 2 == 0;
             }
-            btnFlat.SetBounds(secEq.Width - 36 - 104, 4, 98, 30);
-            btnEqOn.SetBounds(secEq.Width - 36 - 104 - 66, 5, 60, 28);
-            for (int i = 0; i < btnBands.Length; i++)
-                btnBands[i].SetBounds(secEq.Width - 36 - 104 - 66 - 6 - (btnBands.Length - i) * 40, 5, 36, 28);
-            btnEqCfg.SetBounds(secEq.Width - 36 - 104 - 66 - 6 - btnBands.Length * 40 - 34, 5, 28, 28);
+            {
+                // de derecha a izquierda: AGUDOS PLANOS, VOZ PLANA, BAJOS PLANOS, ON, ⚙
+                int x = secEq.Width - 38;
+                foreach (var b in new[] { btnFlatHigh, btnFlatMid, btnFlatLow })
+                {
+                    int w = b == btnFlatHigh ? 112 : b == btnFlatMid ? 84 : 104;
+                    x -= w + 4;
+                    b.SetBounds(x, 5, w, 28);
+                }
+                x -= 56; btnEqOn.SetBounds(x, 5, 52, 28);
+                x -= 32; btnEqCfg.SetBounds(x, 5, 28, 28);
+            }
 
             foreach (var kv in swatches) kv.Value.SetBounds(kv.Key.Width - 36, 6, 26, 26);
 

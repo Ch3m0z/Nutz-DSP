@@ -249,6 +249,8 @@ namespace Nutz
     {
         public readonly Knob MaxGain;
         public readonly NeonButton BtnExact, BtnWide, BtnIndep, BtnLinked;
+        /// <summary>Botones 8 / 16 / 32 del número de bandas (los conecta la ventana principal).</summary>
+        public readonly NeonButton[] BandBtns = new NeonButton[3];
         public event EventHandler Changed;
         readonly Section panel;
 
@@ -274,8 +276,8 @@ namespace Nutz
             FormBorderStyle = FormBorderStyle.FixedToolWindow;
             StartPosition = FormStartPosition.CenterParent;
             ShowInTaskbar = false;
-            ClientSize = new Size(560, 250);
-            panel = new Section { Title = "EQ · CONFIGURACIÓN", Accent = accent, Bounds = new Rectangle(10, 10, 540, 230) };
+            ClientSize = new Size(560, 330);
+            panel = new Section { Title = "EQ · CONFIGURACIÓN", Accent = accent, Bounds = new Rectangle(10, 10, 540, 310) };
             Controls.Add(panel);
             MaxGain = new Knob { Title = "GANANCIA MÁX.", Min = 0, Max = DspParams.EqMaxLimit, Step = 1, Default = 12, Accent = accent,
                                  Format = v => "±" + v.ToString("0") + " dB" };
@@ -283,7 +285,7 @@ namespace Nutz
             MaxGain.ValueChanged += (s, e) => { var h = Changed; if (h != null) h(this, EventArgs.Empty); };
             new ToolTip().SetToolTip(MaxGain, "Ganancia máxima de los deslizadores del ecualizador (0 a ±100 dB).\n" +
                 "Al reducirla, las bandas que la superen se recortan.\nClic en el número para escribirla · doble clic = ±12 dB.");
-            MaxGain.SetBounds(20, 44, 150, 176);
+            MaxGain.SetBounds(20, 84, 150, 176);
             panel.Controls.Add(MaxGain);
 
             EventHandler fire = (s, e) => { var h = Changed; if (h != null) h(this, EventArgs.Empty); };
@@ -303,12 +305,16 @@ namespace Nutz
                 panel.Controls.Add(b);
                 return b;
             };
-            label("TIPO DE REFUERZO DE CADA BANDA", 50);
-            BtnExact = btn("EXACTO", 200, 76, 150, "Cada deslizador actúa solo en su frecuencia: picos estrechos y precisos.");
-            BtnWide = btn("AMPLIO", 360, 76, 150, "Cada deslizador actúa en su frecuencia y en las vecinas (sin llegar a las\nde los siguientes deslizadores): curva más suave.");
-            label("COMPORTAMIENTO DE LOS DESLIZADORES", 130);
-            BtnIndep = btn("INDEPENDIENTES", 200, 156, 150, "Cada deslizador se mueve solo.");
-            BtnLinked = btn("LIGADOS", 360, 156, 150, "Al mover un deslizador, arrastra a sus vecinos (la mitad del movimiento).");
+            label("BANDAS DEL ECUALIZADOR", 50);
+            int[] counts = { 8, 16, 32 };
+            for (int i = 0; i < 3; i++)
+                BandBtns[i] = btn(counts[i].ToString(), 200 + i * 106, 76, 98, "Ecualizador de " + counts[i] + " bandas." + "\n" + "Al cambiar, la curva actual se adapta a las nuevas bandas.");
+            label("TIPO DE REFUERZO DE CADA BANDA", 130);
+            BtnExact = btn("EXACTO", 200, 156, 150, "Cada deslizador actúa solo en su frecuencia: picos estrechos y precisos.");
+            BtnWide = btn("AMPLIO", 360, 156, 150, "Cada deslizador actúa en su frecuencia y en las vecinas (sin llegar a las\nde los siguientes deslizadores): curva más suave.");
+            label("COMPORTAMIENTO DE LOS DESLIZADORES", 210);
+            BtnIndep = btn("INDEPENDIENTES", 200, 236, 150, "Cada deslizador se mueve solo.");
+            BtnLinked = btn("LIGADOS", 360, 236, 150, "Al mover un deslizador, arrastra a sus vecinos (la mitad del movimiento).");
             BtnExact.Click += (s, e) => { Wide = false; fire(s, e); };
             BtnWide.Click += (s, e) => { Wide = true; fire(s, e); };
             BtnIndep.Click += (s, e) => { Linked = false; fire(s, e); };
