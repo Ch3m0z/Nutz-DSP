@@ -165,7 +165,7 @@ namespace Nutz
             bool[] on = new bool[peaks.Length];
             int nb = DspProcessor.NormBands(P.EqBands);
             double[] bf = DspProcessor.Freqs(nb);
-            double q = DspProcessor.QFor(nb);
+            double q = DspProcessor.QFor(nb, P.EqWide);
             for (int k = 0; k < peaks.Length; k++)
             {
                 on[k] = P.EqOn && k < nb && Math.Abs(P.Eq[k]) > 0.05;

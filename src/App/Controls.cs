@@ -475,6 +475,15 @@ namespace Nutz
     public class EqSlider : NeonControl
     {
         public float Min = -12, Max = 12;
+        float Span { get { return Math.Max(Max - Min, 1e-3f); } }   // con ganancia máx. 0 el rango es nulo
+
+        /// <summary>Cambia la ganancia máxima (±max dB) y recorta el valor actual si queda fuera.</summary>
+        public void SetRange(float max)
+        {
+            Min = -max; Max = max;
+            Set(value);
+            Invalidate();
+        }
         public string FreqLabel = "";
         public bool ShowLabel = true;
         public Color Accent = Theme.Green;
@@ -511,7 +520,7 @@ namespace Nutz
         void FromY(int y)
         {
             var tr = Track;
-            Set(Min + (1 - (y - tr.Top) / tr.Height) * (Max - Min));
+            Set(Min + (1 - (y - tr.Top) / tr.Height) * Span);
         }
 
         protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hover = true; Invalidate(); }
@@ -542,7 +551,7 @@ namespace Nutz
             Theme.Prepare(g);
             var tr = Track;
             float zeroY = tr.Top + tr.Height / 2f;
-            float y = tr.Top + (1 - (value - Min) / (Max - Min)) * tr.Height;
+            float y = tr.Top + (1 - (value - Min) / Span) * tr.Height;
             float fs = Math.Max(9, Math.Min(Width * 0.36f, Height * 0.045f));
 
             using (var path = Theme.Round(tr, tr.Width / 2))
@@ -579,6 +588,49 @@ namespace Nutz
     }
 
     /// <summary>Medidor LED horizontal (-48..0 dBFS).</summary>
+    /// <summary>
+    /// Medidor de carga de CPU con el mismo estilo de segmentos que IN/OUT: barra = carga media,
+    /// segmento blanco = pico, porcentaje a la derecha. Verde &lt; 50 %, ámbar &lt; 80 %, rojo después.
+    /// </summary>
+    public class CpuMeter : NeonControl
+    {
+        float avg = -1, peak;
+        bool late;
+
+        /// <summary>avg y peak en fracción (1 = 100 %); avg &lt; 0 = sin datos.</summary>
+        public void Set(float avgLoad, float peakLoad, bool lateBlocks)
+        {
+            avg = avgLoad; peak = peakLoad; late = lateBlocks;
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            Theme.Prepare(g);
+            float lw = Height * 2.4f, tw = Height * 3.2f;
+            using (var b = new SolidBrush(late ? Theme.Red : Theme.Dim))
+                g.DrawString("CPU", Theme.Font(Height * 0.7f, true), b, new RectangleF(0, 0, lw, Height), Theme.Center);
+            int segs = 20;
+            float sw = (Width - lw - tw) / segs;
+            int peakSeg = avg < 0 ? -1 : Math.Min(segs - 1, (int)(Math.Min(peak, 1) * segs - 1e-4));
+            for (int i = 0; i < segs; i++)
+            {
+                double from = (double)i / segs;
+                Color c = from >= 0.8 ? Theme.Red : from >= 0.5 ? Theme.Amber : Theme.Green;
+                bool on = avg >= 0 && avg > from;
+                using (var b = new SolidBrush(on ? c : Theme.A(c, 28)))
+                    g.FillRectangle(b, lw + i * sw + 1, 2, sw - 2, Height - 4);
+                if (i == peakSeg && !on)
+                    using (var p = new Pen(Theme.A(Color.White, 200), 1.5f)) g.DrawRectangle(p, lw + i * sw + 1.5f, 2.5f, sw - 3, Height - 5);
+            }
+            string t = avg < 0 ? "—" : (avg * 100).ToString("0") + " %";
+            Color tc = avg < 0 ? Theme.Dim : peak >= 0.8f || late ? Theme.Red : peak >= 0.5f ? Theme.Amber : Theme.Text;
+            using (var b = new SolidBrush(tc))
+                g.DrawString(t, Theme.Font(Height * 0.72f, true), b, new RectangleF(Width - tw, 0, tw, Height), new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center });
+        }
+    }
+
     public class LevelMeter : NeonControl
     {
         float level;
@@ -612,6 +664,8 @@ namespace Nutz
     {
         public string Title = "";
         public Color Accent = Theme.Green;
+        /// <summary>Control seleccionado con el teclado (se dibuja un marco alrededor).</summary>
+        public Control Highlight;
 
         public Section()
         {
@@ -637,6 +691,16 @@ namespace Nutz
                 using (var p = new Pen(Theme.A(Accent, 30), 2 + i * 2)) g.DrawLine(p, 14, 1, Width - 14, 1);
             using (var p = new Pen(Accent, 2)) g.DrawLine(p, 14, 1, Width - 14, 1);
             using (var b = new SolidBrush(Accent)) g.DrawString(Title, Theme.Font(14, true), b, 14, 9);
+            if (Highlight != null && Highlight.Visible && Highlight.Parent == this)
+            {
+                var hr = RectangleF.Inflate(Highlight.Bounds, 4, 4);
+                using (var path = Theme.Round(hr, 7))
+                {
+                    for (int i = 3; i >= 1; i--)
+                        using (var p = new Pen(Theme.A(Accent, 40), 1.5f + i * 2)) g.DrawPath(p, path);
+                    using (var p = new Pen(Theme.A(Color.White, 220), 1.6f) { DashStyle = DashStyle.Dash }) g.DrawPath(p, path);
+                }
+            }
         }
     }
 
@@ -654,6 +718,9 @@ namespace Nutz
         protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = false; down = false; Invalidate(); }
         protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); down = true; Invalidate(); }
         protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); down = false; Invalidate(); }
+        /// <summary>Pulsa el botón (teclado: Enter o Espacio).</summary>
+        public void Press() { OnClick(EventArgs.Empty); }
+
         protected override void OnClick(EventArgs e)
         {
             if (Toggle) Checked = !Checked;

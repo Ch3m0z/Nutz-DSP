@@ -35,6 +35,10 @@ namespace Nutz
                   OGrHpS = 344, OGrLpS = 348, OGrGain = 352, OGrOff = 356, OGrMax = 360, OGrSlopeMax = 364;
         // visualizador: VizOn (parámetro) y 32 niveles por banda que publica el plugin
         const int OVizOn = 368, OViz = 400;   // 400..527
+        // ganancia máxima del EQ (OEqMaxSet = 1 cuando está guardada; antes era fija en ±12 dB)
+        const int OEqMaxSet = 372, OEqMax = 376, OEqWide = 380, OEqLinked = 384;
+        // medidor de CPU: carga máxima, suma y cantidad de bloques, bloques que no llegaron a tiempo
+        const int OCpuMax = 528, OCpuSum = 532, OCpuCount = 536, OCpuLate = 540;
         const int OInPeak = 256, OOutPeak = 260, OBeat = 264, ORate = 268, OChannels = 272, OPrePeak = 276, OMinGain = 280;
 
         public static readonly string Dir =
@@ -146,6 +150,8 @@ namespace Nutz
                     P.BassFilterType = *(int*)(p + OBassType) == 1 ? 1 : 0;
                     P.EqBands = DspProcessor.NormBands(*(int*)(p + OEqBands));   // 0 (estado anterior) → 32
                     P.VizOn = *(int*)(p + OVizOn) != 0;
+                    if (*(int*)(p + OEqMaxSet) == 1) P.EqMaxDb = Math.Max(0, Math.Min(DspParams.EqMaxLimit, F(OEqMax)));
+                    P.EqWide = *(int*)(p + OEqWide) == 1; P.EqLinked = *(int*)(p + OEqLinked) == 1;
                     if (*(int*)(p + OGrMark) == 1)
                     {
                         var g = P.Graves;
@@ -207,6 +213,8 @@ namespace Nutz
                 F(OGrMax, g.MaxHz); F(OGrSlopeMax, g.SlopeMax); *(int*)(p + OGrMark) = 1;
             }
             *(int*)(p + OVizOn) = P.VizOn ? 1 : 0;
+            F(OEqMax, P.EqMaxDb); *(int*)(p + OEqMaxSet) = 1;
+            *(int*)(p + OEqWide) = P.EqWide ? 1 : 0; *(int*)(p + OEqLinked) = P.EqLinked ? 1 : 0;
             *(int*)(p + OBassType) = P.BassFilterType; *(int*)(p + OEqBands) = DspProcessor.NormBands(P.EqBands); F(OBassHpF2, P.BassHpFreq); F(OBassLpF2, P.BassLpFreq);
             F(OBassSlopeMax, P.BassSlopeMax); F(OVoiceSlopeMax, P.VoiceSlopeMax);
             F(OGain, P.BassGainDb); *(int*)(p + OBassOn) = P.BassOn ? 1 : 0;
@@ -245,6 +253,23 @@ namespace Nutz
         public void TakeSpectrum(float[] dst)
         {
             for (int k = 0; k < 32 && k < dst.Length; k++) { dst[k] = F(OViz + 4 * k); F(OViz + 4 * k, 0); }
+        }
+
+        /// <summary>Plugin: carga de un bloque (tiempo de procesado / duración del bloque).</summary>
+        public void ReportCpu(float load)
+        {
+            if (load > F(OCpuMax)) F(OCpuMax, load);
+            F(OCpuSum, F(OCpuSum) + load);
+            *(int*)(p + OCpuCount) += 1;
+            if (load >= 1f) *(int*)(p + OCpuLate) += 1;
+        }
+
+        /// <summary>Interfaz: carga media y máxima desde la última lectura, y bloques tardíos acumulados.</summary>
+        public void TakeCpu(out float avg, out float max, out int late)
+        {
+            int n = *(int*)(p + OCpuCount);
+            avg = n > 0 ? F(OCpuSum) / n : 0; max = F(OCpuMax); late = *(int*)(p + OCpuLate);
+            F(OCpuSum, 0); F(OCpuMax, 0); *(int*)(p + OCpuCount) = 0;
         }
 
         public int Heartbeat { get { return Volatile.Read(ref *(int*)(p + OBeat)); } }

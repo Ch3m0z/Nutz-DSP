@@ -416,6 +416,10 @@ namespace Nutz
         public bool Bypass;
         public bool EqOn = true;
         public int EqBands = 32;          // número de bandas del ecualizador: 8, 16 o 32
+        public float EqMaxDb = 12;        // ganancia máxima de los deslizadores del EQ (±0–100 dB)
+        public bool EqWide;               // refuerzo AMPLIO (llega a las bandas vecinas) en lugar de EXACTO
+        public bool EqLinked;             // deslizadores LIGADOS (solo afecta a la interfaz)
+        public const float EqMaxLimit = 100;
         public bool VizOn;                // la interfaz muestra el visualizador: calcular el espectro
         // Limitador
         public bool LimOn = true;
@@ -459,6 +463,18 @@ namespace Nutz
         public static double[] Freqs(int n) { n = NormBands(n); return freqsByCount[n == 8 ? 0 : n == 16 ? 1 : 2]; }
 
         /// <summary>Q de cada campana según la separación entre bandas (32 → 1/3 oct, 16 → 2/3, 8 → 1,4 oct).</summary>
+        /// <summary>
+        /// Q del refuerzo AMPLIO: el ancho a media ganancia llega justo al centro de las bandas vecinas
+        /// (el doble de la separación), así la curva es suave sin invadir las bandas de más allá.
+        /// </summary>
+        public static double QFor(int n, bool wide)
+        {
+            if (!wide) return QFor(n);
+            n = NormBands(n);
+            double bw = 2 * Math.Log(1000, 2) / (n - 1), r = Math.Pow(2, bw);
+            return Math.Sqrt(r) / (r - 1);
+        }
+
         public static double QFor(int n)
         {
             n = NormBands(n);
@@ -512,6 +528,8 @@ namespace Nutz
             for (int i = 0; i < Bands; i++) f[i] = 20 * Math.Pow(1000, i / (double)(Bands - 1));
             return f;
         }
+
+        static double EqLimit(DspParams p) { return float.IsNaN(p.EqMaxDb) ? 12 : Math.Max(0, Math.Min(DspParams.EqMaxLimit, p.EqMaxDb)); }
 
         public static int SlopeToOrder(float db) { return Math.Max(1, Math.Min(ButterworthFilter.MaxOrder, (int)Math.Round(db / 6))); }
         static double DbToLin(double db) { return Math.Pow(10, db / 20); }
@@ -574,11 +592,12 @@ namespace Nutz
 
             int nb = NormBands(P.EqBands);
             double[] bf = Freqs(nb);
-            double eqQ = QFor(nb);
+            double eqQ = QFor(nb, P.EqWide);
             if (nb != eqCount) { for (int i = 0; i < Bands; i++) { eqL[i].Reset(); eqR[i].Reset(); } eqCount = nb; }
             for (int i = 0; i < Bands; i++)
             {
-                double g = P.EqOn && i < nb ? P.Eq[i] : 0;
+                double lim = EqLimit(P);
+                double g = P.EqOn && i < nb ? Math.Max(-lim, Math.Min(lim, P.Eq[i])) : 0;
                 bool on = Math.Abs(g) > 0.05 && i < nb && bf[i] < fs * 0.45;
                 if (on)
                 {

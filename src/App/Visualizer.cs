@@ -57,7 +57,8 @@ namespace Nutz
     /// </summary>
     public class SpectrumView : NeonControl
     {
-        public const int Bands = 32;
+        public const int MaxBands = 32;
+        int Bands = 32;                   // bandas mostradas: 8, 16 o 32 (se agrupan las 32 que calcula el plugin)
         public Color Accent = Theme.Green;
         public float RiseMs = 0;          // 0 = instantánea
         public float FallDbPerSec = 300;  // velocidad de caída
@@ -65,16 +66,30 @@ namespace Nutz
         public float GainDb = 0;          // desplazamiento de la escala
         public bool Peaks = true;         // marcas de pico
 
-        readonly float[] level = new float[Bands], peak = new float[Bands];
-        readonly int[] peakAge = new int[Bands];
-        readonly string[] labels = new string[Bands];
+        readonly float[] level = new float[MaxBands], peak = new float[MaxBands];
+        readonly int[] peakAge = new int[MaxBands];
+        readonly string[] labels = new string[MaxBands];
+        readonly float[] grouped = new float[MaxBands];
 
-        public SpectrumView()
+        public SpectrumView() { BandCount = 32; }
+
+        /// <summary>Número de barras: 8, 16 o 32. Cada barra suma la energía de 32/n bandas de 1/3 de octava.</summary>
+        public int BandCount
         {
-            for (int i = 0; i < Bands; i++) { level[i] = -120; peak[i] = -120; }
-            var f = DspProcessor.Freqs(32);
-            for (int i = 0; i < Bands; i++)
-                labels[i] = f[i] >= 1000 ? (f[i] / 1000).ToString(f[i] >= 9950 ? "0" : "0.#") + "k" : f[i].ToString("0");
+            get { return Bands; }
+            set
+            {
+                Bands = DspProcessor.NormBands(value);
+                int g = MaxBands / Bands;
+                var f = DspProcessor.Freqs(32);
+                for (int i = 0; i < Bands; i++)
+                {
+                    double c = Math.Sqrt(f[i * g] * f[i * g + g - 1]);   // centro geométrico del grupo
+                    labels[i] = c >= 1000 ? (c / 1000).ToString(c >= 9950 ? "0" : "0.#") + "k" : c.ToString("0");
+                    level[i] = -120; peak[i] = -120; peakAge[i] = 0;
+                }
+                Invalidate();
+            }
         }
 
         /// <summary>Nueva lectura: energía media por banda (seno a 0 dBFS = 0,5) y tiempo transcurrido.</summary>
@@ -82,9 +97,16 @@ namespace Nutz
         {
             double rise = RiseMs <= 0.5 ? 1 : 1 - Math.Exp(-dtMs / RiseMs);
             double fall = FallDbPerSec * dtMs / 1000;
+            int g = MaxBands / Bands;
             for (int i = 0; i < Bands; i++)
             {
-                double db = 10 * Math.Log10(Math.Max(1e-14, ms[i] * 2)) + GainDb;
+                double sum = 0;
+                for (int j = 0; j < g; j++) sum += ms[i * g + j];
+                grouped[i] = (float)sum;
+            }
+            for (int i = 0; i < Bands; i++)
+            {
+                double db = 10 * Math.Log10(Math.Max(1e-14, grouped[i] * 2)) + GainDb;
                 double cur = level[i];
                 cur = db > cur ? cur + (db - cur) * rise : Math.Max(db, cur - fall);
                 level[i] = (float)Math.Max(-150, cur);
@@ -145,7 +167,21 @@ namespace Nutz
     {
         public readonly Knob Rise, Fall, Range, Gain;
         public readonly NeonButton PeaksBtn;
+        public readonly NeonButton[] BandBtns = new NeonButton[3];
+        static readonly int[] BandChoices = { 8, 16, 32 };
+        int bands = 32;
         public event EventHandler Changed;
+
+        /// <summary>Número de bandas elegido (8, 16 o 32).</summary>
+        public int Bands
+        {
+            get { return bands; }
+            set
+            {
+                bands = DspProcessor.NormBands(value);
+                for (int i = 0; i < BandBtns.Length; i++) { BandBtns[i].Checked = BandChoices[i] == bands; BandBtns[i].Invalidate(); }
+            }
+        }
         readonly Section panel;
 
         public VizForm(Color accent)
@@ -157,7 +193,7 @@ namespace Nutz
             StartPosition = FormStartPosition.CenterParent;
             ShowInTaskbar = false;
             ClientSize = new Size(600, 250);
-            panel = new Section { Title = "VISUALIZADOR · MOVIMIENTO", Accent = accent, Bounds = new Rectangle(10, 10, 580, 230) };
+            panel = new Section { Title = "VISUALIZADOR", Accent = accent, Bounds = new Rectangle(10, 10, 580, 230) };
             Controls.Add(panel);
             EventHandler fire = (s, e) => { var h = Changed; if (h != null) h(this, EventArgs.Empty); };
             Func<string, float, float, float, float, Func<float, string>, string, Knob> mk = (title, min, max, step, def, fmt, tip) =>
@@ -183,6 +219,101 @@ namespace Nutz
             new ToolTip().SetToolTip(PeaksBtn, "Marcas de pico sobre cada barra.");
             PeaksBtn.SetBounds(580 - 110, 4, 100, 30);
             panel.Controls.Add(PeaksBtn);
+            var lbl = new Label { Text = "BANDAS", AutoSize = false, BackColor = Color.Transparent, ForeColor = Theme.Dim,
+                                  Font = Theme.Font(11, true), TextAlign = ContentAlignment.MiddleRight };
+            lbl.SetBounds(180, 6, 76, 26);
+            panel.Controls.Add(lbl);
+            for (int i = 0; i < BandChoices.Length; i++)
+            {
+                int n = BandChoices[i];
+                var b = new NeonButton { Text = n.ToString(), Accent = accent, Toggle = true, Checked = n == 32, FontPx = 12 };
+                b.Click += (s, e) => { Bands = n; fire(s, e); };
+                new ToolTip().SetToolTip(b, "Visualizador de " + n + " bandas.");
+                b.SetBounds(262 + i * 44, 4, 40, 30);
+                BandBtns[i] = b;
+                panel.Controls.Add(b);
+            }
+        }
+
+        public void SetAccent(Color c) { PopupColors.Apply(panel, c); }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); }
+            base.OnFormClosing(e);
+        }
+    }
+
+    /// <summary>Ventana ⚙ del ecualizador: ganancia máxima de los deslizadores (±0–100 dB).</summary>
+    public class EqGainForm : Form
+    {
+        public readonly Knob MaxGain;
+        public readonly NeonButton BtnExact, BtnWide, BtnIndep, BtnLinked;
+        public event EventHandler Changed;
+        readonly Section panel;
+
+        /// <summary>Refuerzo AMPLIO (true) o EXACTO (false).</summary>
+        public bool Wide
+        {
+            get { return BtnWide.Checked; }
+            set { BtnWide.Checked = value; BtnExact.Checked = !value; BtnWide.Invalidate(); BtnExact.Invalidate(); }
+        }
+
+        /// <summary>Deslizadores LIGADOS (true) o INDEPENDIENTES (false).</summary>
+        public bool Linked
+        {
+            get { return BtnLinked.Checked; }
+            set { BtnLinked.Checked = value; BtnIndep.Checked = !value; BtnLinked.Invalidate(); BtnIndep.Invalidate(); }
+        }
+
+        public EqGainForm(Color accent)
+        {
+            Text = "Configuración de ganancia del EQ";
+            BackColor = Theme.Back;
+            ForeColor = Theme.Text;
+            FormBorderStyle = FormBorderStyle.FixedToolWindow;
+            StartPosition = FormStartPosition.CenterParent;
+            ShowInTaskbar = false;
+            ClientSize = new Size(560, 250);
+            panel = new Section { Title = "EQ · CONFIGURACIÓN", Accent = accent, Bounds = new Rectangle(10, 10, 540, 230) };
+            Controls.Add(panel);
+            MaxGain = new Knob { Title = "GANANCIA MÁX.", Min = 0, Max = DspParams.EqMaxLimit, Step = 1, Default = 12, Accent = accent,
+                                 Format = v => "±" + v.ToString("0") + " dB" };
+            MaxGain.Value = 12;
+            MaxGain.ValueChanged += (s, e) => { var h = Changed; if (h != null) h(this, EventArgs.Empty); };
+            new ToolTip().SetToolTip(MaxGain, "Ganancia máxima de los deslizadores del ecualizador (0 a ±100 dB).\n" +
+                "Al reducirla, las bandas que la superen se recortan.\nClic en el número para escribirla · doble clic = ±12 dB.");
+            MaxGain.SetBounds(20, 44, 150, 176);
+            panel.Controls.Add(MaxGain);
+
+            EventHandler fire = (s, e) => { var h = Changed; if (h != null) h(this, EventArgs.Empty); };
+            Func<string, int, Label> label = (t, y) =>
+            {
+                var l = new Label { Text = t, AutoSize = false, BackColor = Color.Transparent, ForeColor = Theme.Dim,
+                                    Font = Theme.Font(11.5f, true), TextAlign = ContentAlignment.MiddleLeft };
+                l.SetBounds(200, y, 320, 22);
+                panel.Controls.Add(l);
+                return l;
+            };
+            Func<string, int, int, int, string, NeonButton> btn = (t, x, y, w, tip) =>
+            {
+                var b = new NeonButton { Text = t, Accent = accent, Toggle = true, FontPx = 12 };
+                b.SetBounds(x, y, w, 34);
+                new ToolTip().SetToolTip(b, tip);
+                panel.Controls.Add(b);
+                return b;
+            };
+            label("TIPO DE REFUERZO DE CADA BANDA", 50);
+            BtnExact = btn("EXACTO", 200, 76, 150, "Cada deslizador actúa solo en su frecuencia: picos estrechos y precisos.");
+            BtnWide = btn("AMPLIO", 360, 76, 150, "Cada deslizador actúa en su frecuencia y en las vecinas (sin llegar a las\nde los siguientes deslizadores): curva más suave.");
+            label("COMPORTAMIENTO DE LOS DESLIZADORES", 130);
+            BtnIndep = btn("INDEPENDIENTES", 200, 156, 150, "Cada deslizador se mueve solo.");
+            BtnLinked = btn("LIGADOS", 360, 156, 150, "Al mover un deslizador, arrastra a sus vecinos (la mitad del movimiento).");
+            BtnExact.Click += (s, e) => { Wide = false; fire(s, e); };
+            BtnWide.Click += (s, e) => { Wide = true; fire(s, e); };
+            BtnIndep.Click += (s, e) => { Linked = false; fire(s, e); };
+            BtnLinked.Click += (s, e) => { Linked = true; fire(s, e); };
+            Wide = false; Linked = false;
         }
 
         public void SetAccent(Color c) { PopupColors.Apply(panel, c); }

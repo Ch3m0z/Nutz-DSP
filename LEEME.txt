@@ -99,7 +99,8 @@ GRÁFICA DE RESPUESTA
 --------------------
   CURVAS / VISUALIZADOR: elige entre las curvas de respuesta y un visualizador de
   32 bandas de la música que está sonando, en tiempo real (toma el color de la sección).
-  ⚙ (visualizador): SUBIDA, CAÍDA, RANGO, GANANCIA de la vista y marcas de PICOS.
+  ⚙ (visualizador): BANDAS (8, 16 o 32), SUBIDA, CAÍDA, RANGO, GANANCIA de la vista
+  y marcas de PICOS.
   Muestra la curva de bajos (de la sección activa: subgraves o graves), el pasa altos
   de voces, la curva del EQ (punteada) y el resultado (bajo + voces con el EQ y el master aplicados). Pasa el ratón para leer valores.
 
@@ -110,11 +111,22 @@ CONTROLES
              sección; clic derecho sobre una perilla cambia solo esa perilla.
   Perillas:  arrastra arriba/abajo (Shift = ajuste fino), rueda del ratón,
              doble clic = valor por defecto.
+  Navegar:   Tab / Shift+Tab = cambiar de sección; ← / → = moverse entre los controles
+             de la sección (botones, perillas y deslizadores); ↑ / ↓ = ajustar el valor
+             (Shift = pasos de 5); Enter o Espacio = pulsar el botón seleccionado (en una
+             perilla, Enter abre la caja para escribir el valor); Esc = ocultar el marco.
   Teclado:   clic sobre el número de cualquier perilla o deslizador (o sobre el valor de
              una banda del EQ) para escribir el valor: Enter aplica, Esc cancela.
              Acepta coma o punto y unidades ("45 Hz", "-48", "off").
   EQ:        arrastra, rueda del ratón, doble clic o clic derecho = 0 dB.
              El botón ON/OFF del EQ lo enciende o apaga sin perder los valores.
+             ⚙ "Configuración de ganancia del EQ": ganancia máxima de los deslizadores
+             (0 a ±100 dB, por defecto ±12). Al reducirla, las bandas que la superen se recortan.
+             TIPO DE REFUERZO: EXACTO = cada deslizador actúa solo en su frecuencia (picos
+             estrechos); AMPLIO = también en las frecuencias vecinas, sin llegar a las de los
+             siguientes deslizadores (curva más suave).
+             DESLIZADORES: INDEPENDIENTES = cada uno se mueve solo; LIGADOS = al mover uno,
+             sus dos vecinos se mueven la mitad.
              Botones 8 / 16 / 32: número de bandas. Al cambiar, la curva actual se adapta
              a las nuevas bandas (cuantas menos bandas, más anchas son).
   Presets:   se guardan en %APPDATA%\NutzDSP\Presets (*.nzp). Los presets antiguos

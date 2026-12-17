@@ -25,9 +25,14 @@ namespace Nutz
 
         NeonButton btnActivate, btnBypass, btnSave, btnLoad, btnReset, btnFlat, btnAlign, btnEqOn;
         NeonButton[] btnBands;
+        NeonButton btnEqCfg;             // ⚙ del ecualizador: ganancia máxima
+        EqGainForm eqGainForm;
         static readonly int[] BandChoices = { 8, 16, 32 };
         NeonButton btnAntiClip, btnLimiter, btnLimSettings;
         Label lblGr;
+        CpuMeter lblCpu;                 // barra de carga de CPU (debajo de IN/OUT)
+        int cpuLate0 = -1, cpuShownTick;
+        float cpuAvgAcc, cpuMaxAcc; int cpuAccN;
         Led ledClip;                     // foquito "!" de clipping junto a AJUSTAR SIN CLIPPING
         int clipUntil;
         Color clipColor = Theme.Red;
@@ -106,6 +111,7 @@ namespace Nutz
             statusTimer.Start();
             UpdateStatus();
             DoLayout();
+            InitKeyNav();
         }
 
         // ------------------------------------------------------------------ construcción
@@ -139,6 +145,10 @@ namespace Nutz
 
             meterIn = new LevelMeter { Label = "IN" };
             meterOut = new LevelMeter { Label = "OUT" };
+            lblCpu = new CpuMeter();
+            tips.SetToolTip(lblCpu, "Carga del DSP: parte del tiempo de cada bloque de audio que usa Nutʒ (media · pico).\n" +
+                "Si se acerca al 100 % el audio puede cortarse. 'tarde' = bloques que no llegaron a tiempo.");
+            Controls.Add(lblCpu);
             Controls.Add(meterIn);
             Controls.Add(meterOut);
         }
@@ -336,7 +346,8 @@ namespace Nutz
             for (int i = 0; i < eq.Length; i++)
             {
                 eq[i] = new EqSlider { Accent = secEq.Accent };
-                eq[i].ValueChanged += (s, e) => ParamsChanged();
+                int idx = i;
+                eq[i].ValueChanged += (s, e) => EqMoved(idx);
                 secEq.Controls.Add(eq[i]);
             }
             btnFlat = new NeonButton { Text = "EQ plano", Accent = secEq.Accent, FontPx = 12 };
@@ -362,7 +373,55 @@ namespace Nutz
                 btnBands[i] = b;
                 secEq.Controls.Add(b);
             }
+            btnEqCfg = new NeonButton { Text = "⚙", Accent = secEq.Accent, FontPx = 15 };
+            btnEqCfg.Click += (s, e) => ShowPopup(eqGainForm);
+            tips.SetToolTip(btnEqCfg, "Configuración de ganancia del EQ: ganancia máxima de los deslizadores");
+            secEq.Controls.Add(btnEqCfg);
+            eqGainForm = new EqGainForm(secEq.Accent);
+            eqGainForm.Changed += (s, e) => { ApplyEqRange(); ParamsChanged(); };
+            tips.SetToolTip(btnEqCfg, "Configuración del EQ: ganancia máxima, tipo de refuerzo y comportamiento de los deslizadores");
             UpdateEqBandsUi();
+        }
+
+        // posiciones exactas (sin redondear) para que el arrastre LIGADO de los vecinos sea suave
+        readonly float[] eqExact = new float[DspProcessor.Bands];
+        bool eqLinking;
+
+        /// <summary>
+        /// Un deslizador del EQ cambió. En modo LIGADOS, sus vecinos inmediatos se mueven la mitad
+        /// del mismo desplazamiento (solo cuando lo mueve el usuario, no al cargar presets).
+        /// </summary>
+        void EqMoved(int idx)
+        {
+            if (loading || eqLinking || !eqGainForm.Linked)
+            {
+                eqExact[idx] = eq[idx].Value;
+                if (!loading && !eqLinking) ParamsChanged();
+                return;
+            }
+            float delta = eq[idx].Value - eqExact[idx];
+            eqExact[idx] = eq[idx].Value;
+            eqLinking = true;
+            int n = EqCount;
+            float lim = eqGainForm.MaxGain.Value;
+            foreach (int j in new[] { idx - 1, idx + 1 })
+            {
+                if (j < 0 || j >= n) continue;
+                eqExact[j] = Math.Max(-lim, Math.Min(lim, eqExact[j] + delta * 0.5f));
+                eq[j].Value = eqExact[j];
+            }
+            eqLinking = false;
+            ParamsChanged();
+        }
+
+        /// <summary>Aplica la ganancia máxima (±dB) a todos los deslizadores del EQ.</summary>
+        void ApplyEqRange()
+        {
+            bool was = loading;
+            loading = true;
+            float m = eqGainForm.MaxGain.Value;
+            foreach (var q in eq) q.SetRange(m);
+            loading = was;
         }
 
         // ------------------------------------------------------------------ visualizador
@@ -405,6 +464,7 @@ namespace Nutz
             spectrum.RangeDb = vizForm.Range.Value;
             spectrum.GainDb = vizForm.Gain.Value;
             spectrum.Peaks = vizForm.PeaksBtn.Checked;
+            if (spectrum.BandCount != vizForm.Bands) spectrum.BandCount = vizForm.Bands;
             spectrum.Invalidate();
         }
 
@@ -416,7 +476,7 @@ namespace Nutz
                 File.WriteAllLines(VizFile, new[]
                 {
                     "mode=" + (vizMode ? 1 : 0), "rise=" + vizForm.Rise.Value.ToString(Inv), "fall=" + vizForm.Fall.Value.ToString(Inv),
-                    "range=" + vizForm.Range.Value.ToString(Inv), "gain=" + vizForm.Gain.Value.ToString(Inv), "peaks=" + (vizForm.PeaksBtn.Checked ? 1 : 0)
+                    "range=" + vizForm.Range.Value.ToString(Inv), "gain=" + vizForm.Gain.Value.ToString(Inv), "peaks=" + (vizForm.PeaksBtn.Checked ? 1 : 0), "bands=" + vizForm.Bands
                 });
             }
             catch (Exception) { }
@@ -441,6 +501,7 @@ namespace Nutz
                             case "range": vizForm.Range.Value = v; break;
                             case "gain": vizForm.Gain.Value = v; break;
                             case "peaks": vizForm.PeaksBtn.Checked = v != 0; break;
+                            case "bands": vizForm.Bands = (int)v; break;
                         }
                     }
             }
@@ -494,7 +555,7 @@ namespace Nutz
             }
             for (int i = 0; i < btnBands.Length; i++) { btnBands[i].Checked = BandChoices[i] == n; btnBands[i].Invalidate(); }
             // con poco ancho, título corto para no tapar los botones
-            secEq.Title = (secEq.Width > 0 && secEq.Width < 580 ? "EQ  ·  " : "ECUALIZADOR  ·  ") + n + " BANDAS";
+            secEq.Title = (secEq.Width > 0 && secEq.Width < 640 ? "EQ  ·  " : "ECUALIZADOR  ·  ") + n + " BANDAS";
             secEq.Invalidate();
             tips.SetToolTip(btnEqOn, "Enciende o apaga el ecualizador de " + n + " bandas\n(los valores de las bandas se conservan).");
         }
@@ -528,6 +589,7 @@ namespace Nutz
             if (subUi != null && sec == subUi.Sec) subUi.SetAccent(c);
             if (gravesUi != null && sec == gravesUi.Sec) gravesUi.SetAccent(c);
             if (sec == secVoice && voiceTopForm != null) voiceTopForm.SetAccent(c);
+            if (sec == secEq && eqGainForm != null) eqGainForm.SetAccent(c);
             if (sec == secGraph && spectrum != null) { spectrum.Accent = c; spectrum.Invalidate(); if (vizForm != null) vizForm.SetAccent(c); }
             if (sec == secMaster && limForm != null) limForm.SetAccent(c);
             if (sec == secGen && secGenCfg != null) PopupColors.Apply(secGenCfg, c);
@@ -617,8 +679,9 @@ namespace Nutz
             // Barra superior
             int right = W - m;
             int meterW = Math.Min(230, W / 6);
-            meterIn.SetBounds(right - meterW, 22, meterW, 16);
-            meterOut.SetBounds(right - meterW, 46, meterW, 16);
+            meterIn.SetBounds(right - meterW, 10, meterW, 16);
+            meterOut.SetBounds(right - meterW, 32, meterW, 16);
+            lblCpu.SetBounds(right - meterW, 58, meterW, 16);
             right -= meterW + gap;
             int pw = 140;
             btnSave.SetBounds(right - pw, 6, pw, 28);
@@ -729,6 +792,7 @@ namespace Nutz
             btnEqOn.SetBounds(secEq.Width - 36 - 104 - 66, 5, 60, 28);
             for (int i = 0; i < btnBands.Length; i++)
                 btnBands[i].SetBounds(secEq.Width - 36 - 104 - 66 - 6 - (btnBands.Length - i) * 40, 5, 36, 28);
+            btnEqCfg.SetBounds(secEq.Width - 36 - 104 - 66 - 6 - btnBands.Length * 40 - 34, 5, 28, 28);
 
             foreach (var kv in swatches) kv.Value.SetBounds(kv.Key.Width - 36, 6, 26, 26);
 
@@ -811,6 +875,8 @@ namespace Nutz
             P.VoiceMaxHz = voiceTopForm.Freq.Value;
             for (int i = 0; i < eq.Length; i++) P.Eq[i] = i < EqCount ? eq[i].Value : 0;
             P.EqOn = btnEqOn.Checked;
+            P.EqMaxDb = eqGainForm.MaxGain.Value;
+            P.EqWide = eqGainForm.Wide; P.EqLinked = eqGainForm.Linked;
             P.VizOn = vizMode;
             if (shared != null) shared.Write(P); // el plugin lo aplica en el siguiente bloque de audio
             subUi.UpdateTitle(P.Sub);
@@ -835,6 +901,9 @@ namespace Nutz
             btnLimiter.Checked = src.LimOn; btnLimiter.Invalidate();
             limForm.Ceil.Value = src.LimCeilDb; limForm.Attack.Value = src.LimAttMs;
             limForm.Release.Value = src.LimRelMs; limForm.Hold.Value = src.LimHoldMs;
+            eqGainForm.MaxGain.Value = src.EqMaxDb;
+            eqGainForm.Wide = src.EqWide; eqGainForm.Linked = src.EqLinked;
+            ApplyEqRange();
             P.EqBands = DspProcessor.NormBands(src.EqBands);
             for (int i = 0; i < eq.Length; i++) eq[i].Value = i < P.EqBands ? src.Eq[i] : 0;
             UpdateEqBandsUi();
@@ -929,6 +998,7 @@ namespace Nutz
             if (shared != null && Environment.TickCount - lastBeatTick < 1500) shared.TakePeaks(out ip, out op);
             meterIn.Push(ip);
             meterOut.Push(op);
+            UpdateCpu();
 
             float pre = 0, mg = 1;
             if (shared != null && Environment.TickCount - lastBeatTick < 1500) shared.TakeMasterStats(out pre, out mg);
@@ -959,6 +1029,33 @@ namespace Nutz
         }
 
         float grDisplay = 1;
+
+        /// <summary>Medidor de CPU (debajo de IN/OUT): se actualiza cada medio segundo.</summary>
+        int cpuTipTick;
+        const string CpuTip = "Carga del DSP: parte del tiempo de cada bloque de audio que usa Nutʒ.\n" +
+            "Barra = media · marca blanca = pico. Si se acerca al 100 % el audio puede cortarse.";
+
+        void UpdateCpu()
+        {
+            bool live = shared != null && Environment.TickCount - lastBeatTick < 1500;
+            if (live)
+            {
+                float avg, max; int late;
+                shared.TakeCpu(out avg, out max, out late);
+                if (cpuLate0 < 0) cpuLate0 = late;
+                if (avg > 0) { cpuAvgAcc += avg; cpuAccN++; }
+                cpuMaxAcc = Math.Max(cpuMaxAcc, max);
+                if (Environment.TickCount - cpuShownTick < 250) return;
+                cpuShownTick = Environment.TickCount;
+                float a = cpuAccN > 0 ? cpuAvgAcc / cpuAccN : 0;
+                int lateNow = late - cpuLate0;
+                lblCpu.Set(a, cpuMaxAcc, lateNow > 0);
+                string t = "CPU " + (a * 100).ToString("0.0") + " %  ·  pico " + (cpuMaxAcc * 100).ToString("0.0") + " %" + (lateNow > 0 ? "  ·  " + lateNow + " bloques tarde" : "");
+                if (Environment.TickCount - cpuTipTick > 1000) { cpuTipTick = Environment.TickCount; tips.SetToolTip(lblCpu, t + "\n" + CpuTip); }
+                cpuAvgAcc = 0; cpuMaxAcc = 0; cpuAccN = 0;
+            }
+            else lblCpu.Set(-1, 0, false);
+        }
 
         /// <summary>Ajusta el master al máximo sin clipping según los picos de los últimos ~10 s.</summary>
         void AutoMaster()
@@ -1009,7 +1106,7 @@ namespace Nutz
                 put("mode", P.Mode); put("fine", P.FineSemis); put("grain", P.GrainMs); put("align", P.Align ? 1 : 0);
                 put("detect", P.DetectHz); put("stab", P.Stabilizer); put("attack", P.AttackMs); put("release", P.ReleaseMs);
                 lines.Add("bassOn=" + (P.BassOn ? "1" : "0"));
-                put("eqBands", P.EqBands);
+                put("eqBands", P.EqBands); put("eqMax", P.EqMaxDb); put("eqWide", P.EqWide ? 1 : 0); put("eqLinked", P.EqLinked ? 1 : 0);
                 for (int i = 0; i < 32; i++) put("eq" + i, P.Eq[i]);
                 put("eqOn", P.EqOn ? 1 : 0);
                 File.WriteAllLines(dlg.FileName, lines.ToArray());
@@ -1073,6 +1170,8 @@ namespace Nutz
                     }
                     p.Bypass = btnBypass.Checked;
                     p.EqBands = DspProcessor.NormBands((int)get("eqBands", 32));
+                    p.EqMaxDb = Math.Max(0, Math.Min(DspParams.EqMaxLimit, get("eqMax", 12)));
+                    p.EqWide = get("eqWide", 0) != 0; p.EqLinked = get("eqLinked", 0) != 0;
                     for (int i = 0; i < 32; i++) p.Eq[i] = get("eq" + i, 0);
                     p.EqOn = get("eqOn", 1) != 0;
                     ApplyParams(p);
